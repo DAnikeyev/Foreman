@@ -1,0 +1,50 @@
+{
+  "name": "@danikeyev/foreman",
+  "version": "0.0.0",
+  "description": "Kernel for running a small company of AI roles on one machine: charters, a task board, timers, a run pipeline, a local web console. The process itself never calls a model.",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://github.com/DAnikeyev/Foreman#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DAnikeyev/Foreman.git"
+  },
+  "bugs": {
+    "url": "https://github.com/DAnikeyev/Foreman/issues"
+  },
+  "keywords": [
+    "ai-agents",
+    "agents",
+    "orchestration",
+    "task-queue",
+    "coding-agents"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "files": [
+    "dist"
+  ],
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "foreman": "./dist/cli/main.js"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "build": "node scripts/clean-dist.ts && tsc -p tsconfig.build.json",
+    "smoke": "node scripts/smoke.ts",
+    "check": "npm run typecheck && npm test && npm run build && npm run smoke"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "7.0.2"
+  }
+}
