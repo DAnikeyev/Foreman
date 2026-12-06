@@ -1,0 +1,109 @@
+import type { Ctx } from "../core/index.ts";
+import type { JobHandout, Queue } from "../jobs/index.ts";
+
+export interface TransportState {
+  id: string;
+  running: { jobId: string; attempt: number; pid: number | null; startedAt: string }[];
+  lastExit: { jobId: string; code: number | null; at: string; tail: string } | null;
+  lastError: string | null;
+}
+
+/** What a child looks like to a transport: node:child_process `ChildProcess` is one, and so is a test's fake. */
+export interface SpawnedChild {
+  readonly pid: number | null;
+  /** Resolves when the child is gone. `code` is null when it was stopped. */
+  readonly exited: Promise<{ code: number | null }>;
+  /** Stops it by its handle. */
+  kill(): void;
+}
+
+export interface SpawnOptions {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  /** Always true: the transport passes it, so that a child has no window, and a fake sees it. */
+  windowsHide: true;
+  /** Always false: the transport passes it, so that no shell reads the arguments. */
+  shell: false;
+}
+
+/** node:child_process `spawn` unless a test gives a fake. It is called with `windowsHide: true` and `shell: false`, whatever it is. */
+export type Spawner = (file: string, args: string[], options: SpawnOptions) => SpawnedChild;
+
+export interface TransportDeps {
+  ctx: Ctx;
+  queue: Queue;
+  /** node:child_process `spawn` unless a test gives a fake. */
+  spawn?: Spawner;
+  /** What a child is given beside the `env` of its transport: `process.env` unless the composition root gives one. */
+  env?: NodeJS.ProcessEnv;
+  /** A sleep a test makes at once; `setTimeout` unless given. */
+  sleep?(ms: number): Promise<void>;
+  /** 1000 unless given. */
+  lookMs?: number;
+  /** 10000 unless given: a child is stopped this long before the lease ends. */
+  marginMs?: number;
+  /** The transport's log; stderr unless given. */
+  log?(line: string): void;
+}
+
+export interface TransportHandle {
+  readonly id: string;
+  state(): TransportState;
+  /** Stops every child by its handle, ends its attempt, and resolves when none is left. */
+  stop(): Promise<void>;
+}
+
+export interface TransportDefinition {
+  /** ^[a-z][a-z0-9-]*$ */
+  id: string;
+  title: string;
+  start(deps: TransportDeps): TransportHandle;
+}
+
+export interface TransportRegistry {
+  /** Throws ConfigError for an id twice and for an id of the wrong shape. */
+  add(definition: TransportDefinition): void;
+  get(id: string): TransportDefinition | undefined;
+  ids(): string[];
+}
+
+/** One entry of transports.json (§6.5.6). */
+export interface HeadlessConfig {
+  id: string;
+  title: string;
+  command: string[];
+  concurrency: number;
+  cwd: string;
+  env: Record<string, string>;
+}
+
+export interface WorkerOptions {
+  /** The worker's name. */
+  as: string;
+  role?: string;
+  maxJobs?: number;
+  maxMinutes?: number;
+}
+
+export type WorkerStopReason = "stopped-by-operator" | "sitting-limit" | "queue-empty";
+export type WorkerStep =
+  | { ok: true; stop: false; job: JobHandout }
+  | { ok: true; stop: true; reason: WorkerStopReason };
+
+export interface WorkerView {
+  name: string;
+  lastVisitAt: string | null;
+  sitting: { startedAt: string; jobsTaken: number } | null;
+  /** The ids of the jobs the name holds. */
+  holding: string[];
+}
+
+export interface WorkerSteps {
+  /** §6.13. One transaction. Throws Refusal (400) when `as` is empty. */
+  step(options: WorkerOptions): WorkerStep;
+  /** Sets the stop flag of one worker, or of every worker the ledger knows. Returns their names. */
+  stop(name?: string): string[];
+  /** Notes a visit of a worker (§6.13): what `tick next`, `POST /api/jobs/next` and `POST /api/jobs/{id}/lease` call before they lease. Opens no sitting. Throws Refusal (400) when `as` is empty. */
+  visit(as: string): void;
+  list(): WorkerView[];
+}

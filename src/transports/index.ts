@@ -1,0 +1,11 @@
+// The public surface of transports: the exports docs/ARCHITECTURE.md, section 7.7, lists, in its order.
+// Nothing is declared here: every name comes from one of the area's files.
+export type * from "./types.ts";
+
+export { DEFAULT_TRANSPORT_LOOK_MS, DEFAULT_LEASE_MARGIN_MS } from "./headless.ts";
+export { DEFAULT_AUTOMATION_PROMPT } from "./automation.ts";
+export { transportSettings, WORKER_SETTINGS, createTransportRegistry, createBridgeTransport } from "./registry.ts";
+export { loadTransports } from "./config.ts";
+export { createHeadlessTransport } from "./headless.ts";
+export { createWorkerSteps } from "./worker.ts";
+export { automationPrompt } from "./automation.ts";
