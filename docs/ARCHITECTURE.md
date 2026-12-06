@@ -205,7 +205,7 @@ The board's four columns and the job states: **Queued** lists `queued` and `park
 
 ### 6.1 The ledger
 
-**Opening.** `openLedger(file)` creates the folder of the file when it is missing and opens the file with `new DatabaseSync(file, { timeout: busyTimeoutMs })`: the busy timeout (5000 ms) holds from the first statement. Then it sets two pragmas and nothing else: `journal_mode = WAL` (the server and a worker's command share the file) and `foreign_keys = ON`. Write-ahead logging puts two more files beside the ledger, `-wal` and `-shm`: they belong to it.
+**Opening.** `openLedger(file)` creates the folder of the file when it is missing and opens the file with `new DatabaseSync(file, { timeout: busyTimeoutMs })`: the busy timeout (5000 ms) holds from the first statement. Then it sets two pragmas and nothing else: `journal_mode = WAL` (the server and a worker's command share the file) and `foreign_keys = ON`. SQLite does not wait for the lock that `journal_mode = WAL` takes when another process is making the same new file, and answers "locked" at once: `openLedger` asks again by itself until the busy timeout is over, and throws `ledger.locked` then. Write-ahead logging puts two more files beside the ledger, `-wal` and `-shm`: they belong to it.
 
 **Binding.** node:sqlite binds no boolean: a flag is `1` or `0`, and `execute` refuses a boolean with a message that names the parameter. JSON is text. A moment is `iso(ms)` text; moments are compared as strings, which is chronological because every one has the same length and zone.
 
@@ -1852,10 +1852,13 @@ Every part has the same pieces: the files, the declarations (the `types.ts` of t
 | `src/core/ids.ts` | `nextId` |
 | `src/core/clock.ts` | `iso`, `now`, `systemClock` |
 | `src/core/paths.ts` | `companyPaths`, `isPlainRelative`, `inside`, `toRelative`, `samePath` |
-| `src/core/config.ts` | `readJsonFile`, `isRecord`, `loadCompany`, `fillCommand`, `NAME`, `VERSION` |
+| `src/core/config.ts` | `readJsonFile`, `isRecord`, `fillCommand`, `NAME`, `VERSION` |
+| `src/core/company.ts` | `loadCompany`: company.json over the defaults of §6.5.3, and its refusals |
+| `src/core/fields.ts` | The rule of one field of a settings section, applied at a write and at a read |
 | `src/core/ctx.ts` | `openCtx`, `closeCtx` |
 | `src/core/index.ts` | The exports |
-| `test/core/helpers/clock.ts`, `test/core/helpers/world.ts`, `test/core/helpers/request.ts`, `test/core/helpers/fake-worker.ts` | The helpers every area's tests use: three declarations below, and the fake worker program |
+| `test/core/helpers/clock.ts`, `test/core/helpers/world.ts`, `test/core/helpers/request.ts`, `test/core/helpers/fake-worker.ts`, `test/core/helpers/check.ts` | The helpers every area's tests use: three declarations below, the fake worker program, and the checkers of a thrown error |
+| `test/core/helpers/check.ts` | The checkers of a thrown error for the tests: `failure`, `refusal`, `configError`, `rejection` |
 | `test/core/*.test.ts` | The tests (the folder `helpers` holds none) |
 
 #### Declarations
@@ -2049,7 +2052,7 @@ export function getEvent(ledger: Ledger, id: number): EventRow | undefined;
 export function recentEvents(ledger: Ledger, limit?: number): EventRow[];
 /** The events older than `beforeId`, newest first. */
 export function eventsBefore(ledger: Ledger, beforeId: number, limit?: number): EventRow[];
-/** The events newer than `afterId`, oldest first; 500 at the most. */
+/** The events newer than `afterId`, oldest first; a page is 500 unless a limit is given, and 500 at the most. */
 export function eventsAfter(ledger: Ledger, afterId: number, limit?: number): EventRow[];
 
 /** The settings in force: every section over its defaults. The stored fields are checked as at a write; no `validate` of a section is run (§6.23). Throws ConfigError for a stored value that is wrong. */
@@ -2067,7 +2070,7 @@ export function toRelative(root: string, file: string): string;
 /** Whether two paths name one file: the same text, or the same without case on win32 and darwin. */
 export function samePath(a: string, b: string): boolean;
 
-/** The JSON of a file as an object; `{}` when the file is not there. Throws ConfigError when it is not JSON. `where` is the path as a message shows it. */
+/** The JSON of a file, of whatever shape it is; the loader of each file says what shape it needs. `{}` when the file is not there. Throws ConfigError when it is not JSON. `where` is the path as a message shows it. */
 export function readJsonFile(file: string, where: string): unknown;
 export function isRecord(value: unknown): value is Record<string, unknown>;
 /** Reads company.json over the defaults of §6.5.3. Throws ConfigError. */
@@ -2107,8 +2110,10 @@ export function fakeClock(start?: number): FakeClock;
 import type { CompanyPaths, Ctx } from "../../../src/core/index.ts";
 import type { FakeClock } from "./clock.ts";
 
+/** The fake worker program of the tests (fake-worker.ts), as a path: started with `process.execPath`. */
+export const FAKE_WORKER: string;
 export function makeTempDir(prefix: string): string;
-/** Removes a folder and what is in it, trying again for Windows. */
+/** Removes a folder and what is in it, trying again for Windows: about three seconds at the most, and then it throws and says what to close. */
 export function removeDir(dir: string): Promise<void>;
 export function sleep(ms: number): Promise<void>;
 /** Polls `what` every 25 ms and throws `timed out waiting for {label}` after `timeoutMs` (5000 unless given). */
@@ -2117,6 +2122,15 @@ export function until(what: () => boolean | Promise<boolean>, label: string, tim
 export function freePort(): Promise<number>;
 /** A pid no process runs under. */
 export function deadPid(): number;
+
+export interface RunResult {
+  /** The exit code of the child. Null when the helper stopped it because it did not end in time. */
+  code: number | null;
+  out: string;
+  err: string;
+}
+/** Starts Node itself on `args`: with no window and no shell. A child that does not end in `timeoutMs` (20000 unless given) is stopped by its handle, never by a name. */
+export function runNode(args: string[], options?: { cwd?: string; env?: Record<string, string>; timeoutMs?: number }): Promise<RunResult>;
 
 export interface WorldOptions {
   /** What each config file holds; a file is written for each that is given. */
@@ -2219,7 +2233,7 @@ Paths and the company file:
 38. A field of a list: `changeSettings` takes an array and a text of items separated by commas and blanks; an item out of range is refused with its place; an empty text changes nothing.
 39. The fake worker program: with a prompt file it writes the file the prompt names, writes its line to the log and exits 0; `FAKE_WORKER_EXIT` gives another code; `--sleep` makes it wait.
 
-**One shared request this area makes.** The builder of foundation asks in its first result that `erasableSyntaxOnly: true` be added to the `compilerOptions` of `tsconfig.json` (§3, D37): the rule of §2.1 is checked by the typecheck only through that option. The integrator applies the request before the check of step 1.
+**One shared request this area makes.** The builder of foundation asks in its first result that `erasableSyntaxOnly: true` be added to the `compilerOptions` of `tsconfig.json` (§3, D37): the rule of §2.1 is checked by the typecheck only through that option. The integrator applied the request before the check of step 1: `erasableSyntaxOnly: true` is in the `compilerOptions` of `tsconfig.json`.
 
 #### Against the scope text
 

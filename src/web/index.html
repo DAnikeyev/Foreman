@@ -2,9 +2,28 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Foreman</title>
+    <meta name="foreman-token" content="__FOREMAN_TOKEN__" />
+    <meta name="foreman-token-header" content="__FOREMAN_TOKEN_HEADER__" />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="shell.js"></script>
   </head>
   <body>
-    <!-- Not built yet: web-shell. What docs/ARCHITECTURE.md, section 7.2, says of this file is the builder's to write. -->
+    <header class="top">
+      <span id="company"></span>
+      <span id="health"></span>
+      <span id="connection" class="reconnecting">reconnecting</span>
+    </header>
+
+    <main id="cards"></main>
+
+    <aside id="drawer" hidden>
+      <button id="drawer-close" type="button" data-close>Close</button>
+      <div id="drawer-title"></div>
+      <div id="drawer-body"></div>
+    </aside>
+
+    <div id="toasts" role="status" aria-live="polite"></div>
   </body>
 </html>

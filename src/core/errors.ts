@@ -1,6 +1,3 @@
-// Not built yet: foundation. The signatures are the contract's (docs/ARCHITECTURE.md, section 7.1);
-// the builder of the area writes the bodies.
-
 /** The base of every error a caller can act on. `code` is for a program. */
 export class ForemanError extends Error {
   readonly code: string;
@@ -8,7 +5,8 @@ export class ForemanError extends Error {
   constructor(code: string, message: string) {
     super(message);
     this.code = code;
-    throw new Error('not built yet: foundation');
+    // In a log line the error then says which one it was, and not only "Error".
+    this.name = new.target.name;
   }
 }
 
@@ -16,7 +14,6 @@ export class ForemanError extends Error {
 export class ConfigError extends ForemanError {
   constructor(message: string) {
     super("config.invalid", message);
-    throw new Error('not built yet: foundation');
   }
 }
 
@@ -27,6 +24,5 @@ export class Refusal extends ForemanError {
   constructor(status: 400 | 403 | 404 | 409, message: string) {
     super("refused", message);
     this.status = status;
-    throw new Error('not built yet: foundation');
   }
 }
