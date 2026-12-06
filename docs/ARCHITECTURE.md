@@ -4249,10 +4249,15 @@ The scope text of the brief and this document say different things in five place
 | `src/modules/html.ts` | `html`, `raw`, `escapeHtml`, `pathUrl` |
 | `src/modules/registry.ts` | `createModuleRegistry` |
 | `src/modules/api.ts` | `moduleApi`: what a company module is given |
-| `src/modules/kernel/health.ts`, `board.ts`, `runs.ts`, `queue.ts`, `roles.ts`, `timers.ts`, `usage.ts`, `events.ts`, `settings.ts` | One file a kernel module |
+| `src/modules/checks.ts` | The shape of a module's card, route, slice and health check, read before anything is kept |
+| `src/modules/given.ts` | What a module hands to other registries: a settings section, a timer, a step, a validator, a report handler, a transport and hooks, read with the module named |
+| `src/modules/kernel/parts.ts` | The pieces every kernel card is built of: how a moment and a time are said, a status as a pill, and the controls that ask the page to POST, to open a drawer or to copy a text |
+| `src/modules/kernel/lines.ts` | What more than one kernel card draws the same way: a job with the operator's acts on it, the facts and the controls of a timer, a run with its acts |
+| `src/modules/kernel/health.ts`, `src/modules/kernel/board.ts`, `src/modules/kernel/runs.ts`, `src/modules/kernel/queue.ts`, `src/modules/kernel/roles.ts`, `src/modules/kernel/timers.ts`, `src/modules/kernel/usage.ts`, `src/modules/kernel/events.ts`, `src/modules/kernel/settings.ts` | One file a kernel module |
 | `src/modules/kernel/index.ts` | `KERNEL_MODULES`, in the order of §6.15 |
 | `src/modules/index.ts` | The exports |
 | `test/modules/*.test.ts` | The tests |
+| `test/modules/helpers/*.ts` | What the tests of the modules share: the rig (a company with the kernel's modules registered through the real registry and the server on any free port of the loopback), a reader of rendered HTML, a company where everything happened, and the company module of the tests |
 
 #### Declarations
 
