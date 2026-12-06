@@ -1132,7 +1132,7 @@ Every attempt of a job is one row of `job_attempts`. The queue writes it in the 
 
 | Column | Holds |
 |---|---|
-| `jobId`, `attempt` | Which attempt: 1, 2, 3 |
+| `jobId`, `attempt` | Which attempt: 1, 2, 3. A job that was retried (§6.2.10) counts its attempts again from 0, and its rows go on from the last number it took (4, 5, 6), for the table keeps one row a number |
 | `worker` | The name the worker leased under |
 | `startedAt`, `endedAt`, `wallMs` | The lease's start, its end, and the difference in ms; the last two are null while the attempt runs |
 | `outcome` | `running`, `done`, `failed` (the worker reported `--fail`, or its program failed), `lease-expired`, `cancelled` |
@@ -2380,9 +2380,11 @@ The scope text of the brief asks for cards (health, the board, roles, the tick q
 | `src/jobs/queue.ts` | `createQueue`: `enqueue`, `get`, `list`, `leaseNext`, `lease`, `expire`, `oldestReady` |
 | `src/jobs/complete.ts` | `complete`, `fail`: the checks, the validators, the accepting transaction |
 | `src/jobs/operator.ts` | `cancel` and its cascade, `park`, `retry`, `openTodo`, `finishTodo`, `cancelRunJobs` |
+| `src/jobs/transitions.ts` | The transitions of §6.2.3 that more than one part of the queue makes, each one way: a lease, the end of an attempt that went wrong, a cancellation asked for or at once, the cascade of a cancelled parent, and the end of the leases that ran out |
 | `src/jobs/registry.ts` | `createValidatorRegistry`, `QUEUE_SETTINGS`, `DEFAULT_QUEUE_LIMITS` |
 | `src/jobs/index.ts` | The exports |
 | `test/jobs/*.test.ts` | The tests |
+| `test/jobs/helpers/queue.ts` | The rig of the queue's tests: a company in a temporary folder, the queue on it, and the jobs a test puts in it |
 
 #### Declarations
 
@@ -2546,7 +2548,7 @@ export interface Queue {
   enqueue(input: EnqueueInput): Job;
   get(id: string): Job | undefined;
   /** §6.19: the open ones first in the order of the board, then the ended, newest first. */
-  list(filter?: JobFilter): Job[];
+  list(filter?: JobFilter): JobView[];
   /** §6.2.4. One transaction. Null when nothing is ready. */
   leaseNext(options: LeaseOptions): Job | null;
   /** Leases one job that is ready now. Throws Refusal (404, 409). */
@@ -2657,8 +2659,11 @@ The scope text of the brief and this document say different things in three plac
 | `src/timers/types.ts` | The declarations below |
 | `src/timers/spec.ts` | `readSpec`, `nextAt`, `describeSpec`: the rules of §6.4.1 and §6.4.2 |
 | `src/timers/timers.ts` | `createTimers`: the table, `set`, `check`, `runNow`, `start` |
+| `src/timers/rows.ts` | The statements of the table `timers`, and `toRow`: a row as the areas see it, read as a spec is read |
+| `src/timers/fire.ts` | Firing one timer: `following`, the moment after one that was due (§6.4.4), and `act`: the action under its savepoint, with its event |
 | `src/timers/index.ts` | The exports |
 | `test/timers/*.test.ts` | The tests |
+| `test/timers/helpers/*.ts` | What the tests of the timers share, and the programs they start as other processes |
 
 #### Declarations
 

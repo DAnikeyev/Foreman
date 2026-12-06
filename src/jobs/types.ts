@@ -156,7 +156,7 @@ export interface Queue {
   enqueue(input: EnqueueInput): Job;
   get(id: string): Job | undefined;
   /** §6.19: the open ones first in the order of the board, then the ended, newest first. */
-  list(filter?: JobFilter): Job[];
+  list(filter?: JobFilter): JobView[];
   /** §6.2.4. One transaction. Null when nothing is ready. */
   leaseNext(options: LeaseOptions): Job | null;
   /** Leases one job that is ready now. Throws Refusal (404, 409). */
