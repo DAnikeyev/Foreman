@@ -3,14 +3,11 @@
 // ends with its `ok`. `serve` is the one command that stays, as long as its server does.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { runCli } from "../../src/cli/index.ts";
 import { ForemanError } from "../../src/core/index.ts";
-import { runNode, until } from "../core/helpers/world.ts";
+import { until } from "../core/helpers/world.ts";
 import { rig } from "./helpers/rig.ts";
 
-/** The entry of the command line, as a process is started on it. */
-const ENTRY = fileURLToPath(new URL("../../src/cli/main.ts", import.meta.url));
 const NOT_WIRED = "not wired yet: the composition root is not built";
 const ADDRESS = "http://127.0.0.1:4500";
 
@@ -31,11 +28,8 @@ test("19. serve, start and stop with no wiring: the error line", async (t) => {
       assert.deepEqual(run.err, []);
     }
   }
-  // The same as a process of its own: one line, and it ends by itself with the code 1.
-  const child = await runNode([ENTRY, "serve", "--root", r.root], { env: { FOREMAN_ROOT: "" } });
-  assert.equal(child.code, 1);
-  assert.equal(child.out, `${JSON.stringify({ ok: false, command: "serve", error: NOT_WIRED })}\n`);
-  assert.equal(child.err, "");
+  // Not as a process of its own: with the composition root in place a child `serve` opens a real
+  // server and stays, so the composition root's own tests have `serve`, `start` and `stop` as they run.
   // The rest of the command line works all the same.
   assert.equal((await r.run("status")).code, 0);
 });

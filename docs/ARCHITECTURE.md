@@ -4423,10 +4423,13 @@ The scope text of the brief and this document say different things in one place;
 | `src/app/app.ts` | `openApp`: the one place that knows every area and puts them together |
 | `src/app/loader.ts` | Loading the company's modules from their files |
 | `src/app/serve.ts` | `startServe`: the engine, the transport in force, the timers, the sweep, the server, `server.json` |
+| `src/app/server-file.ts` | `server.json` (§6.21): what a server writes of itself once it is up, what the launcher reads of it, and its removal |
+| `src/app/spawn.ts` | The `spawn` of the launcher: the server started detached and with no window, its output on the log |
 | `src/app/launcher.ts` | `launcherStart`, `launcherStop`, `launcherProbe` |
 | `src/app/wiring.ts` | The real `deps` of the command line, in place of the stub (below) |
 | `src/app/index.ts` | The exports |
 | `test/app/*.test.ts` | The tests, with the structure test |
+| `test/app/helpers/*.ts` | What the tests of the app share: the rig (a company in a temporary folder, its apps and its servers), the config files and the module files of its company, the fakes of the launcher, a process of the command line, and the reader of a source file that the structure tests use |
 
 #### Declarations
 
