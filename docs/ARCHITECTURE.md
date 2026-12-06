@@ -3841,10 +3841,15 @@ The scope text of the brief and this document say different things in two places
 | `src/http/static.ts` | The page, its files, the media with one range |
 | `src/http/stream.ts` | The live stream |
 | `src/http/state.ts` | `buildState`: the kernel's keys, then the slices, then the cards |
-| `src/http/routes.ts` | `ROUTES` and the kernel's handlers, one function a row |
+| `src/http/handlers.ts` | What the handler of a row is given, and how the fields of a body and of a query are read |
+| `src/http/reading.ts` | The rows of §6.16 that read: state, health, events, jobs, runs, roles, timers, settings, usage and the drawer |
+| `src/http/jobs.ts` | The rows of §6.16 that change the queue: take a job, report one, cancel, park, retry, a task, a to-do, Run now |
+| `src/http/controls.ts` | The rows of §6.16 that change a run, a timer or the settings, and the row that stops the server |
+| `src/http/routes.ts` | `ROUTES`, the finding of a row for a request, and the reading of the routes a module adds |
 | `src/http/server.ts` | `createHttp`: the server, the dispatch, the errors |
 | `src/http/index.ts` | The exports |
 | `test/http/*.test.ts` | The tests |
+| `test/http/helpers/*.ts` | The rig of the tests: a company with a clock the test moves and a server on any free port, the rows a test puts in the ledger, and one open stream |
 
 #### Declarations
 
@@ -4107,6 +4112,7 @@ The scope text of the brief and this document say different things in three plac
 | `src/cli/init.ts` | `init` and the skeleton it writes |
 | `src/cli/index.ts` | The exports |
 | `test/cli/*.test.ts` | The tests |
+| `test/cli/helpers/rig.ts`, `test/cli/helpers/company.ts` | The rig of the command line's tests: the config files of a company in a temporary folder, the command line run in the test's own process with its output kept, and a fake of the wiring that notes what it was given |
 
 #### Declarations
 
@@ -4114,6 +4120,8 @@ The scope text of the brief and this document say different things in three plac
 // path: src/cli/types.ts
 import type { HealthCheck } from "../health/index.ts";
 import type { SettingsSection } from "../core/index.ts";
+import type { ValidatorRegistry } from "../jobs/index.ts";
+import type { ReportSectionHandler } from "../roles/index.ts";
 
 /** What the composition root gives the commands that need every area: `src/app/wiring.ts`, handed on by `src/cli/wiring.ts` (§7.11). Each function takes the root of the company as `runCli` resolved it (§6.18). */
 export interface CliDeps {
@@ -4135,7 +4143,7 @@ export interface LaunchResult {
   [key: string]: unknown;
 }
 
-/** What only the composition root knows: the registrations of the company's modules, and the transports that are registered. With no company module `settingsSections`, `healthChecks` and `validatedRoles` are empty. */
+/** What only the composition root knows: the registrations of the company's modules, and the transports that are registered. With no company module `settingsSections`, `healthChecks`, `validatedRoles` and `reportHandlers` are empty, and `validators` knows no role. */
 export interface Extensions {
   /** The sections of the company's modules alone, in the order of their registration. */
   settingsSections(): SettingsSection[];
@@ -4145,6 +4153,10 @@ export interface Extensions {
   transportIds(): string[];
   /** The roles that have a validator of their own. */
   validatedRoles(): string[];
+  /** The validators of the roles (§6.8) as the company's modules registered them; one that knows no role when no module registers one. */
+  validators(): ValidatorRegistry;
+  /** The handlers of report sections (§6.9) as the company's modules registered them, in their order; empty when no module registers one. */
+  reportHandlers(): ReportSectionHandler[];
 }
 
 /** Where a command writes: stdout for the one line, stderr for diagnostics. */
@@ -4567,7 +4579,7 @@ export * from "./app/index.ts";
 - `serve(root, options)` opens an app of the root and runs `startServe` on it: when that rejects, the app is closed and the error gets out, with nothing left running (above); otherwise it resolves with the `url`, the `port` and the pid of its handle, and a `done` that resolves when the server has stopped and the app is closed.
 - The launcher's three are `launcherStart`, `launcherStop` and `launcherProbe`, each on a `LaunchOptions` made for the root: `ctx` from `openCtx(root)`, closed when the call has ended; `entry`; and the rest left to the real ones. `quiet` goes to `launcherStart` alone.
 - `entry` is the command line's own file: `main.ts` in the `cli` folder beside this module's own in a checkout, and `main.js` there once built, the one of the two that is there.
-- `extensions(root)` opens an app of the root (`openApp(root)`), reads it and closes it, so it is a promise and nothing stays open. It reads `settingsSections` from `app.settingsSections()`, what stands after the kernel's three; `healthChecks` from `app.modules.healthChecks`; `validatedRoles` from `app.validators.roles()`; and `transportIds` from `app.transports.ids()`. With no company module it gives an `Extensions` whose sections, checks and validators are empty and whose `transportIds` is `transports.ids()` as ever: a headless transport of `transports.json` is registered for `doctor` and for `settings set` also then. It rejects as `openApp` does, and nothing stays open then either. Nothing runs in that app; what it writes is what `openApp` always writes, a timer of the routine or of a role that was not registered yet (§6.5.1).
+- `extensions(root)` opens an app of the root (`openApp(root)`), reads it and closes it, so it is a promise and nothing stays open. It reads `settingsSections` from `app.settingsSections()`, what stands after the kernel's three; `healthChecks` from `app.modules.healthChecks`; `validatedRoles` from `app.validators.roles()`; `validators` from `app.validators`; `reportHandlers` from the modules the app registered, the `reportHandlers` of each in `app.modules.list()`, in their order; and `transportIds` from `app.transports.ids()`. With no company module it gives an `Extensions` whose sections, checks and validated roles are empty, whose `validators` knows no role and whose `reportHandlers` is empty, and whose `transportIds` is `transports.ids()` as ever: a headless transport of `transports.json` is registered for `doctor` and for `settings set` also then. It rejects as `openApp` does, and nothing stays open then either. Nothing runs in that app; what it writes is what `openApp` always writes, a timer of the routine or of a role that was not registered yet (§6.5.1).
 
 `src/cli/wiring.ts` re-exports it and is not touched (§7.11).
 
@@ -4609,7 +4621,7 @@ The launcher:
 
 The wiring (`src/app/wiring.ts`, through `deps`):
 
-29. `extensions(root)` on a company with a module: the sections, the health checks and the roles of the validators that the module registered. On a company with a `transports.json` and no module: the three lists are empty, and the ids are `bridge` and those of the file. After each call nothing is open: the ledger of the root can be removed on Windows, and a second call works.
+29. `extensions(root)` on a company with a module: the sections, the health checks, the validators and the report handlers that the module registered, and the roles of those validators. On a company with a `transports.json` and no module: the three lists are empty, `validators` knows no role, `reportHandlers` is empty, and the ids are `bridge` and those of the file. After each call nothing is open: the ledger of the root can be removed on Windows, and a second call works.
 30. `serve`, `launcher.start`, `launcher.stop` and `launcher.probe` act on the root they are given: with a second company beside the first, nothing of the first is read, written, started or stopped. `launcher.probe` of a root with `server.port` 0 and no `server.json` gives `port: null` and asks nothing.
 31. `extensions(root)` on a company whose module throws when imported: it rejects with `company/modules/{path}: …`, and nothing stays open.
 

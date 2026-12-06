@@ -1,5 +1,7 @@
 import type { HealthCheck } from "../health/index.ts";
 import type { SettingsSection } from "../core/index.ts";
+import type { ValidatorRegistry } from "../jobs/index.ts";
+import type { ReportSectionHandler } from "../roles/index.ts";
 
 /** What the composition root gives the commands that need every area: `src/app/wiring.ts`, handed on by `src/cli/wiring.ts` (§7.11). Each function takes the root of the company as `runCli` resolved it (§6.18). */
 export interface CliDeps {
@@ -21,7 +23,7 @@ export interface LaunchResult {
   [key: string]: unknown;
 }
 
-/** What only the composition root knows: the registrations of the company's modules, and the transports that are registered. With no company module `settingsSections`, `healthChecks` and `validatedRoles` are empty. */
+/** What only the composition root knows: the registrations of the company's modules, and the transports that are registered. With no company module `settingsSections`, `healthChecks`, `validatedRoles` and `reportHandlers` are empty, and `validators` knows no role. */
 export interface Extensions {
   /** The sections of the company's modules alone, in the order of their registration. */
   settingsSections(): SettingsSection[];
@@ -31,6 +33,10 @@ export interface Extensions {
   transportIds(): string[];
   /** The roles that have a validator of their own. */
   validatedRoles(): string[];
+  /** The validators of the roles (§6.8) as the company's modules registered them; one that knows no role when no module registers one. */
+  validators(): ValidatorRegistry;
+  /** The handlers of report sections (§6.9) as the company's modules registered them, in their order; empty when no module registers one. */
+  reportHandlers(): ReportSectionHandler[];
 }
 
 /** Where a command writes: stdout for the one line, stderr for diagnostics. */
