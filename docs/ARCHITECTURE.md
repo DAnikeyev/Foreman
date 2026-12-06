@@ -629,7 +629,7 @@ Every transition writes one event (§6.24).
 - **The owner.** `runs.owner` is the pid of the process that follows the run. It is null when the run is not `running`.
 - **The heartbeat.** While a process follows a run it writes `runs.heartbeatAt` whenever the last beat is 10 s old (`DEFAULT_HEARTBEAT_MS`). It beats while a step runs and while a stage waits for a tick.
 - **What a run waits for.** A `waiting` run names its to-do in `waitingFor`, and the `startedAt` of its stage says since when. A `running` run whose `job` stage waits for a tick has the tick's id in that stage's `jobId`, since that stage's `startedAt`. Both are in the state document (§6.19); health says the first (§6.20, `run.waiting`).
-- **Gone.** A `running` run is ownerless when its owner is null, when no process has that pid (`process.kill(pid, 0)` fails with `ESRCH`; `EPERM` means alive), or when its heartbeat is 10 min old (`DEFAULT_STALE_MS`).
+- **Gone.** A `running` run is ownerless when its owner is null, when no process has that pid (`process.kill(pid, 0)` fails with `ESRCH`; `EPERM` means alive), or when its heartbeat is 10 min old (`DEFAULT_STALE_MS`). And a run is ownerless when it says the pid of this very process and no engine in it follows it: no other process can have that pid, so an engine that stopped left it (below), and the next start takes it up at once instead of waiting for its beat to grow old.
 - **Resume after a restart (R10).** When the engine starts, and at every look at which it follows no run, before it claims one (D84), it takes up every `running` run that is ownerless: the stage that was `running` goes back to `pending` (S11), the owner becomes this process, the heartbeat is now, the event is `run.resumed`, and the run goes on from its first stage that is not settled. A stage that runs again finds what it made before and leaves what is valid (§6.3.13). A run whose owner is alive and beating belongs to another process and is left alone. So a run whose owner died while this server was up is taken up at the next look, and not only at a start.
 - **A graceful stop** (`Engine.stop()`, called when the server stops): every step that runs is halted, its child is stopped by its handle, and the engine stops following. The rows are left as they are: the run stays `running` with its owner, and the next start of an engine, or the next look of one that is up and follows nothing once that owner is gone, takes the run up. A hard kill leaves the same rows, and the same recovery.
 
@@ -1647,7 +1647,7 @@ export interface HealthInput {
 | Code | Severity | When | Message | Fix |
 |---|---|---|---|---|
 | `config.invalid` | problem | A config file cannot be read or fails its rules | The `ConfigError`'s message | `Fix the file the message names.` |
-| `ledger.locked` | problem | The ledger cannot be opened | `the ledger cannot be opened: {message}` | `Close what holds it, or wait.` |
+| `ledger.locked` | problem | Doctor only: the ledger cannot be opened | `the ledger cannot be opened: {message}` | `Close what holds it, or wait.` |
 | `transport.unknown` | problem | `transportId` is not one of `registeredTransports` | `The transport "{id}" is not registered; the registered ones are {list or "none"}.` | `{cli} settings set transport '{"id":"bridge"}'` |
 | `worker.absent` | problem | The oldest ready job has waited `idleMinutes` or more, and no worker visited since it became ready | `No worker has come for {m} min: {job} ({title}) has waited since {at}.` | `Start a worker: {workerCommand}` |
 | `job.stuck` | problem | A job is `leased` and its lease ran out more than 60 s ago: nothing sweeps the queue | `{job} is with {worker} but its lease ran out at {at}: nothing sweeps the queue.` | `Start the server: {cli} start` |
@@ -3028,9 +3028,13 @@ The scope text of the brief and this document say different things in five place
 | `src/pipeline/types.ts` | The declarations below |
 | `src/pipeline/config.ts` | `loadPipelines`: `pipeline.json` read and checked (§6.5.5), with the rule of the external steps when the steps are given (§6.3.11) |
 | `src/pipeline/runs.ts` | `startRun`, `cancelRun`, `continueRun`, `rejectRun`, `retryRun`, `getRun`, `listRuns`, `stagesOf`, `stageLog` |
+| `src/pipeline/rows.ts` | The tables `runs` and `stages`: the columns, a row as the areas see it, the statements the transitions are made of, what is watched in a tick; `commit`, the door of every change, with the listeners of `onChange`; what an error says, and when a change is looked at again |
 | `src/pipeline/control.ts` | `StageControl`, `runCommand`, `StageHalt` |
-| `src/pipeline/stage.ts` | One stage from start to end: the tick, the step, the to-do |
-| `src/pipeline/engine.ts` | `createEngine`: the claim, the loop, the heartbeat, the recovery, the hooks |
+| `src/pipeline/tick.ts` | A stage of kind `job` from start to end: its tick made, watched and ended (§6.3.2) |
+| `src/pipeline/stage.ts` | One run driven stage by stage: what the kinds of stage share, a `step` and an `operator` stage (§6.3.8, §6.3.11) |
+| `src/pipeline/transitions.ts` | The transitions of a run (R1–R10) and of a stage (S2–S12), each made one way in the transaction of its caller, the row first and its event after (§6.3.3, §6.3.4) |
+| `src/pipeline/engine.ts` | `createEngine`, `createStepRegistry`, `createHookRegistry`: the claim, the loop, the heartbeat, the recovery; it calls the hooks of hooks.ts at the end of a look |
+| `src/pipeline/hooks.ts` | The hooks, called from the event log at the end of a look (§6.3.12) |
 | `src/pipeline/routine.ts` | `routineTimer` |
 | `src/pipeline/index.ts` | The exports |
 | `test/pipeline/*.test.ts` | The tests |
@@ -3240,7 +3244,7 @@ export interface EngineOptions {
 export interface Engine {
   /** Takes up what an earlier process left (R10), begins to follow runs, and resolves when the first look is done. Every later look at which it follows no run makes R10 again (§6.3.5). */
   start(): Promise<void>;
-  /** A graceful stop (§6.3.5): resolves when no step runs here. */
+  /** A graceful stop (§6.3.5): resolves when no step runs here, or when 5 s have passed. A step that was told to stop and goes on keeps nobody waiting: its child is stopped by its handle all the same. */
   stop(): Promise<void>;
   /** Makes the next look come at once. */
   wake(): void;
@@ -3367,11 +3371,14 @@ The scope text of the brief and this document say different things in eight plac
 | `src/transports/types.ts` | The declarations below |
 | `src/transports/registry.ts` | `createTransportRegistry`, `createBridgeTransport`, the two settings sections |
 | `src/transports/config.ts` | `loadTransports`: `transports.json` read and checked (§6.5.6) |
-| `src/transports/headless.ts` | `createHeadlessTransport`: the loop of §6.12, the prompt file, the placeholders |
+| `src/transports/headless.ts` | `createHeadlessTransport`: the loop of §6.12, which watches the queue and fills the free places; `DEFAULT_TRANSPORT_LOOK_MS`, `DEFAULT_LEASE_MARGIN_MS` |
+| `src/transports/attempt.ts` | The attempt of one job of a headless transport: its prompt file, its child, and the ways the attempt ends (§6.12, steps 3 to 6) |
+| `src/transports/child.ts` | `spawnChild`: a child started over node:child_process with no shell and no window, stopped by its handle; `Tail`: the last lines a child wrote |
 | `src/transports/worker.ts` | `createWorkerSteps`: the worker loop of §6.13, the `workers` table |
 | `src/transports/automation.ts` | `automationPrompt`: the file of §6.14 over the default text |
 | `src/transports/index.ts` | The exports |
 | `test/transports/*.test.ts` | The tests |
+| `test/transports/helpers/*.ts` | What the tests of the transports share: the rig, the fake spawner and its child, the checkers of a step's answer, and the talker: a program the tests start as a real child |
 
 #### Declarations
 
@@ -3571,7 +3578,9 @@ The scope text of the brief and this document say different things in four place
 |---|---|
 | `src/health/types.ts` | The declarations below |
 | `src/health/codes.ts` | `HEALTH_CODES`: the table of §6.20 as data |
-| `src/health/assess.ts` | `assessHealth`: every code but the two of the doctor |
+| `src/health/reads.ts` | What health reads of the ledger: one statement a question (`jobs`, `job_attempts`, `runs`, `stages`, `timers`, `workers` and the roles file); nothing written |
+| `src/health/findings.ts` | The finding of every code `assessHealth` makes: the message and the fix of §6.20, and the rule of a job nobody comes for, which the sweep shares |
+| `src/health/assess.ts` | `assessHealth`: the reading put together: the config files, the findings in the order of the codes, the checks of the modules, the document |
 | `src/health/server.ts` | `serverFinding`: the probe of the port |
 | `src/health/sweep.ts` | `createHealthSweep`: the sweep of the server (§6.20) |
 | `src/health/index.ts` | The exports |
@@ -3725,6 +3734,7 @@ The scope text of the brief and this document agree on what health is. One sente
 | `src/usage/usage.ts` | `usageRows`, `usageSummary` |
 | `src/usage/index.ts` | The exports |
 | `test/usage/*.test.ts` | The tests |
+| `test/usage/helpers/rig.ts` | The rig of the usage's tests: a company in a temporary folder with the real queue on it, the jobs a test puts in it, rows written by hand where a test needs more than a queue makes in the time of a test, and sums added up by hand |
 
 #### Declarations
 
@@ -3788,9 +3798,9 @@ export interface UsageSummary extends UsageSum {
 // The exports of usage (src/usage/index.ts)
 export type * from "./types.ts";
 
-/** The rows of the attempts, newest first. */
+/** The rows of the attempts, newest first. Throws Refusal (400) for a `since` that is not a moment as the ledger keeps it. */
 export function usageRows(ctx: Ctx, filter?: UsageFilter): UsageRow[];
-/** Their sums; `days` is 7 unless given. */
+/** Their sums; `days` is 7 unless given. Throws Refusal (400) for a `since` that is not a moment as the ledger keeps it, and for a `days` that is not a whole number from 0 to 100000000. */
 export function usageSummary(ctx: Ctx, filter?: UsageFilter & { days?: number }): UsageSummary;
 ```
 
@@ -4883,7 +4893,7 @@ Every question the brief left open is answered here with the default this contra
 
 **D51. How does the operator answer a gate?** Decision: marking the to-do done continues the run; cancelling it rejects the run; the two commands do the same. Alternative: the commands only.
 
-**D52. When is a run's owner gone?** Decision: no pid, a dead pid, or a heartbeat ten minutes old. Alternative: one minute, which a busy step can miss.
+**D52. When is a run's owner gone?** Decision: no pid, a dead pid, or a heartbeat ten minutes old; and the pid of this very process when no engine in it follows the run, which the next start takes up at once (§6.3.5). Alternative: one minute, which a busy step can miss.
 
 **D53. How is a headless transport's command given?** Decision: an array of arguments with placeholders, the prompt through a file, no shell, so no `.cmd` or `.bat`. Alternative: a command line parsed by the kernel, or a shell.
 

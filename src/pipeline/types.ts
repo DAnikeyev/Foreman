@@ -199,7 +199,7 @@ export interface EngineOptions {
 export interface Engine {
   /** Takes up what an earlier process left (R10), begins to follow runs, and resolves when the first look is done. Every later look at which it follows no run makes R10 again (§6.3.5). */
   start(): Promise<void>;
-  /** A graceful stop (§6.3.5): resolves when no step runs here. */
+  /** A graceful stop (§6.3.5): resolves when no step runs here, or when 5 s have passed. A step that was told to stop and goes on keeps nobody waiting: its child is stopped by its handle all the same. */
   stop(): Promise<void>;
   /** Makes the next look come at once. */
   wake(): void;
