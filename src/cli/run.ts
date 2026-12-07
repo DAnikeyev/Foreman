@@ -194,6 +194,11 @@ async function run(def: CommandDef, tail: readonly string[], deps: CliDeps | nul
   const root = rootOf(args);
   // `init` opens no context: there is no company yet, and it makes none but the files.
   if (def.name === "init") return { line: init(root) };
+  // Nor do `help` and `version`: they speak of the command line alone, and are asked for wherever a person is, company or none.
+  if (def.name === "help" || def.name === "version") {
+    noMore(args, 0);
+    return outcomeOf(def.name === "help" ? help() : version());
+  }
   // The command line never makes a company of the defaults, as a library does: it says where to start.
   if (!existsSync(join(root, COMPANY_FILE))) {
     throw new Refusal(404, `there is no company here: ${root} has no ${COMPANY_FILE}. Run "${NAME} init" first`);

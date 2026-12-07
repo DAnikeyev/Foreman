@@ -202,7 +202,7 @@ The example's module `desk.ts` holds everything the company adds: a validator pe
 
 ## The commands, and what each is for
 
-Every command prints exactly one line of JSON, ending with `ok`; anything that goes wrong prints one error line and exits 1 (§6.18). `--root {dir}` names the company; `FOREMAN_ROOT` says it for a session; without either, the working folder. Every command but `init` works in a company folder alone — `help` and `version` included: in an empty folder the command line says there is no company here and names `init`.
+Every command prints exactly one line of JSON, ending with `ok`; anything that goes wrong prints one error line and exits 1 (§6.18). `--root {dir}` names the company; `FOREMAN_ROOT` says it for a session; without either, the working folder. `init`, `help` and `version` work anywhere: `init` makes the files of a company in an empty folder, and `help` lists the commands. Every other command works in a company folder alone: elsewhere the command line says there is no company here and names `init`.
 
 | For | Commands |
 |---|---|

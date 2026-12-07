@@ -66,6 +66,9 @@ test("4. --root and FOREMAN_ROOT say where the company is; a folder that is not 
   assert.equal(missing.code, 1);
   assert.equal(missing.line.error, `there is no company here: ${nowhere} has no company/config/company.json. Run "foreman init" first`);
   assert.equal(existsSync(nowhere), false);
+
+  // Help and version are asked for wherever a person is: no company is needed.
+  assert.deepEqual([(await r.run("help", "--root", empty)).code, (await r.run("version", "--root", empty)).code], [0, 0]);
 });
 
 test("22. a command that runs as a child process: one line on stdout, and the process ends", async (t) => {
