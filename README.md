@@ -12,7 +12,7 @@ Not in version 0: fan-out shards, direct model API and idle-time transports, wri
 
 ## Quick start
 
-From a fresh clone of this repository: build the command line, then run a copy of the example company. The example calls no model, needs no key, and reaches nothing beyond the loopback; its fake worker stands in for a coding agent. Node 24 or newer is required.
+From a fresh clone of this repository: build the command line, then run a copy of the example company. The example calls no model, needs no key, and reaches nothing beyond the loopback; its fake worker stands in for a coding agent. Node 24 or newer is required. The commands below work in bash, zsh and PowerShell.
 
 1. Install from the clone and put the command on the path (skip the last line if you would rather not link globally, and call the command line as `node <path to the clone>/dist/cli/main.js` instead of `foreman` below):
 
@@ -39,12 +39,20 @@ From a fresh clone of this repository: build the command line, then run a copy o
    {"ok":true,"status":"warning","findings":[{"code":"server.absent","severity":"warning","message":"The server is not running on http://127.0.0.1:8787.","fix":"foreman start"}]}
    ```
 
-   If the port is taken, the finding says so and names the file: change `server.port` in `company/config/company.json`.
+   A finding that is only a warning leaves the exit code at 0; a problem makes it 1. If the port is taken, the finding says so and names the file. Open `company/config/company.json` and add a `server` part beside `name`, with a free port (the example leaves it out, so 8787 is the default):
+
+   ```json
+   "server": { "port": 8788 }
+   ```
 
 4. Put the fake worker in charge, so that no session is needed — Foreman starts it itself for every job that is ready. This is a setting of the ledger; it must be in force before the server starts:
 
    ```sh
    foreman settings set transport '{"id":"fake-cli"}'
+   ```
+
+   ```json
+   {"ok":true,"settings":{"transport":{"id":"fake-cli"},"queue":{"attempts":3,"leaseMinutes":30,"backoffMinutes":[1,5,15,60]},"worker":{"maxJobs":5,"maxMinutes":120,"idleMinutes":30}}}
    ```
 
 5. Start the console in a process of its own and open the page (add `--quiet` to skip the browser):
@@ -63,7 +71,11 @@ From a fresh clone of this repository: build the command line, then run a copy o
    foreman run start
    ```
 
-   Within a few seconds the fake worker has taken the tick of `draft` and the tick of `review`, and the run waits at `release`: the board has a to-do for you, **Approve the brief**. `foreman run list` shows the run and its stages; the files are at `company/runs/r-1/draft.md` and `company/runs/r-1/verdict.json`.
+   ```json
+   {"ok":true,"run":{"id":"r-1","pipeline":"brief","status":"queued","origin":"operator","createdAt":"2026-12-07T04:44:32.692Z","startedAt":null,"endedAt":null,"error":null,"owner":null,"heartbeatAt":null,"waitingFor":null}}
+   ```
+
+   Within a few seconds the fake worker has taken the tick of `draft` and the tick of `review`, and the run waits at `release`: the board has a to-do for you, **Approve the brief**. `foreman run list` shows the run and its stages (the run `waiting`, its `waitingFor` the job of the gate); the files are at `company/runs/r-1/draft.md` and `company/runs/r-1/verdict.json`.
 
 7. Continue the run past the gate, and stop the console:
 
