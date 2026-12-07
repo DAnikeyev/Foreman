@@ -1,0 +1,8 @@
+{
+  "transports": {
+    "fake-cli": {
+      "title": "Fake worker",
+      "command": ["{node}", "workers/fake-worker.ts", "--prompt-file", "{promptFile}", "--root", "{root}"]
+    }
+  }
+}

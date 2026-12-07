@@ -39,7 +39,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --test \"test/**/*.test.ts\"",
-    "build": "node scripts/clean-dist.ts && tsc -p tsconfig.build.json",
+    "build": "node scripts/clean-dist.ts && tsc -p tsconfig.build.json && node scripts/copy-web.ts",
     "smoke": "node scripts/smoke.ts",
     "check": "npm run typecheck && npm test && npm run build && npm run smoke"
   },

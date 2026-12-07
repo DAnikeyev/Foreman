@@ -1,18 +1,16 @@
-// Packs the library exactly as npm would publish it, installs the tarball into a scratch
-// folder outside the source tree, and runs a consumer that imports it. It is the only
-// check that the compiled package (JS plus type declarations) works on its own: type-checking
-// the sources proves nothing about dist/.
+// The check of the package. It packs the repository exactly as npm would publish it, installs the
+// tarball into a scratch folder outside the source tree, and runs a consumer against nothing but the
+// installed package. It is the only check that dist/ works on its own: type-checking the sources
+// proves nothing about the compiled JavaScript, the type declarations and the page's static files.
+//
+// What the smoke proves, in order:
+// 1. The tarball installs, and it holds dist/index.d.ts, the bin and dist/web/index.html.
+// 2. A consumer that imports the package by name can run the example company on it (consumer.ts):
+//    a task of the example's researcher role is queued, done by the example's fake worker, and
+//    accepted by the company's validator, with a usage row; the installed command line prints one
+//    line of JSON for `doctor`.
 import { spawnSync } from "node:child_process";
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -65,13 +63,16 @@ try {
     join(consumer, "package.json"),
     JSON.stringify({ name: "foreman-smoke-consumer", private: true, type: "module" }),
   );
-  copyFileSync(join(root, "smoke", "consumer.ts"), join(consumer, "consumer.ts"));
+  // The consumer and a copy of the example are taken out of the source tree, so that nothing but
+  // the installed tarball can satisfy the one, and the company that runs is never the repository's.
+  cpSync(join(root, "smoke", "consumer.ts"), join(consumer, "consumer.ts"));
+  cpSync(join(root, "examples", "research-desk"), join(consumer, "research-desk"), { recursive: true });
 
   npm(["install", "--no-audit", "--no-fund", "--no-package-lock", join(scratch, tarball)], consumer);
 
   const installed = join(consumer, "node_modules", pkg.name);
-  if (!existsSync(join(installed, "dist", "index.d.ts"))) {
-    fail("the installed package has no dist/index.d.ts: the type declarations were not packed");
+  for (const needed of ["dist/index.d.ts", "dist/web/index.html"]) {
+    if (!existsSync(join(installed, needed))) fail(`the installed package has no ${needed}`);
   }
   for (const bin of Object.values(pkg.bin ?? {})) {
     if (!existsSync(join(installed, bin))) fail(`the installed package has no ${bin}: the bin was not packed`);
@@ -79,22 +80,15 @@ try {
 
   const consumerOut = run(process.execPath, ["consumer.ts"], consumer).trim();
   const lastLine = consumerOut.split("\n").at(-1) ?? "";
-  let report: { ok?: boolean } = {};
+  let report: { ok?: boolean; company?: string } = {};
   try {
-    report = JSON.parse(lastLine) as { ok?: boolean };
+    report = JSON.parse(lastLine) as { ok?: boolean; company?: string };
   } catch {
     fail(`the consumer's last line is not JSON: ${lastLine}`);
   }
   if (report.ok !== true) fail(`the consumer did not report ok: ${consumerOut}`);
 
-  const bin = Object.values(pkg.bin ?? {})[0];
-  if (bin !== undefined) {
-    const binOut = run(process.execPath, [join(installed, bin)], consumer).trim();
-    if (binOut.split("\n").length !== 1) fail(`the CLI printed ${binOut.split("\n").length} lines, expected exactly one`);
-    JSON.parse(binOut);
-  }
-
-  console.log(`smoke: ${pkg.name} packed, installed and imported from ${tarball}`);
+  console.log(`smoke: ${pkg.name} packed, installed and run from ${tarball}: ${report.company ?? "the example company worked"}`);
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

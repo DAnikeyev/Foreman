@@ -1,0 +1,187 @@
+import type { Ctx } from "../core/index.ts";
+
+export type JobKind = "tick" | "task" | "todo";
+export type JobStatus = "queued" | "leased" | "done" | "failed" | "cancelled" | "open" | "parked";
+/** What queued the job, or opened the to-do. */
+export type JobOrigin = "pipeline" | "timer" | "operator" | "role" | "report" | "health";
+/** How an attempt ended. */
+export type AttemptOutcome = "running" | "done" | "failed" | "lease-expired" | "cancelled";
+
+export interface WrittenFile {
+  /** Relative to the root, forward slashes. */
+  path: string;
+  shape: string;
+}
+
+export interface JobResult {
+  /** The file that was accepted. */
+  file: string;
+  bytes: number;
+  /** The to-dos the report opened. */
+  todos: string[];
+}
+
+export interface Job {
+  id: string;
+  kind: JobKind;
+  status: JobStatus;
+  /** Null for a to-do. */
+  role: string | null;
+  title: string;
+  /** The whole prompt. Null for a to-do. */
+  prompt: string | null;
+  /** `prompt.length`. Null for a to-do. */
+  promptChars: number | null;
+  /** The lines the job asks. */
+  task: string[];
+  /** Relative paths, forward slashes: the report first. */
+  writes: string[];
+  origin: JobOrigin;
+  /** Of a delegated task: the manager's task. Of a to-do: the job it came from. */
+  parentId: string | null;
+  /** Of a tick. */
+  runId: string | null;
+  stage: string | null;
+  onceKey: string | null;
+  createdAt: string;
+  /** Not before this moment. Null for a to-do and for a parked job. */
+  availableAt: string | null;
+  leaseUntil: string | null;
+  leasedBy: string | null;
+  attempts: number;
+  maxAttempts: number;
+  doneAt: string | null;
+  result: JobResult | null;
+  error: string | null;
+  note: string | null;
+  cancelRequested: boolean;
+}
+
+/** A job as a list shows it. */
+export type JobView = Omit<Job, "prompt" | "task">;
+/** A job as a worker is handed it: whole, without its result. */
+export type JobHandout = Omit<Job, "result">;
+export interface WrittenText {
+  path: string;
+  text: string;
+}
+
+export interface EnqueueInput {
+  /** From `nextId(ctx, "job")`. */
+  id: string;
+  kind: "tick" | "task";
+  role: string;
+  /** One line; cut to 200 characters. */
+  title: string;
+  prompt: string;
+  task: string[];
+  /** At least one; each path a plain relative path. */
+  writes: WrittenFile[];
+  origin: JobOrigin;
+  parentId?: string | null;
+  runId?: string | null;
+  stage?: string | null;
+  onceKey?: string | null;
+}
+
+export interface TodoInput {
+  /** Cut to 200 characters. */
+  title: string;
+  /** The lines the operator is asked (§6.1). Left out: the title is its one line. */
+  task?: string[];
+  origin: JobOrigin;
+  note?: string | null;
+  parentId?: string | null;
+  /** Makes the to-do once for ever (§6.2.11). */
+  onceKey?: string | null;
+}
+
+export interface LeaseOptions {
+  /** The worker's name. */
+  worker: string;
+  role?: string;
+  kind?: "tick" | "task";
+}
+
+export interface JobFilter {
+  status?: JobStatus | JobStatus[];
+  kind?: JobKind | JobKind[];
+  role?: string;
+  runId?: string;
+  parentId?: string;
+  /** 200 unless given. */
+  limit?: number;
+}
+
+export interface QueueLimits {
+  attempts: number;
+  leaseMinutes: number;
+  backoffMinutes: number[];
+}
+
+/** Checks what a job wrote. Returns what is wrong, one line each, naming the file; an empty list accepts. */
+export type Validator = (input: ValidateInput) => string[] | Promise<string[]>;
+export interface ValidateInput {
+  ctx: Ctx;
+  job: Job;
+  /** Every file the job was to write, the report first. All exist and are not empty. */
+  files: WrittenText[];
+}
+export interface ValidatorRegistry {
+  set(role: string, validate: Validator): void;
+  get(role: string): Validator | undefined;
+  roles(): string[];
+}
+
+/** Runs inside the transaction that accepts a job, after the validators. It may write rows and open to-dos; it refuses by throwing Refusal. */
+export type AcceptStep = (input: AcceptInput) => void;
+export interface AcceptInput {
+  ctx: Ctx;
+  job: Job;
+  files: WrittenText[];
+  /** `result.todos` grows with what the step opens. */
+  result: JobResult;
+  openTodo(input: TodoInput): Job;
+}
+
+export interface QueueOptions {
+  validators?: ValidatorRegistry;
+  acceptSteps?: AcceptStep[];
+  /** The limits in force; `DEFAULT_QUEUE_LIMITS` unless given. */
+  limits?: () => QueueLimits;
+}
+
+export interface Queue {
+  /** J1. One transaction. Throws Refusal (400). */
+  enqueue(input: EnqueueInput): Job;
+  get(id: string): Job | undefined;
+  /** §6.19: the open ones first in the order of the board, then the ended, newest first. */
+  list(filter?: JobFilter): JobView[];
+  /** §6.2.4. One transaction. Null when nothing is ready. */
+  leaseNext(options: LeaseOptions): Job | null;
+  /** Leases one job that is ready now. Throws Refusal (404, 409). */
+  lease(id: string, worker: string): Job;
+  /** §6.2.8. Throws Refusal (404, 409). */
+  complete(id: string, file: string): Promise<Job>;
+  /** J5, J6 or J7. Throws Refusal (400, 404, 409). */
+  fail(id: string, reason: string): Job;
+  /** §6.2.7. Returns how many leases it ended. */
+  expire(): number;
+  /** §6.2.9, with the cascade. Throws Refusal (404, 409). */
+  cancel(id: string): Job;
+  /** J8: a task of the statuses of §6.2.10. Throws Refusal (404, 409). */
+  park(id: string): Job;
+  /** J9. Throws Refusal (404, 409). */
+  retry(id: string): Job;
+  /** J2. With a `onceKey`, when a job with that key exists it returns that job and writes nothing. */
+  openTodo(input: TodoInput): Job;
+  /** J12. Throws Refusal (404, 409). */
+  finishTodo(id: string, note?: string): Job;
+  /** §6.2.9. Returns how many jobs it touched. */
+  cancelRunJobs(runId: string): number;
+  /** The ready job that has waited longest. */
+  oldestReady(): Job | undefined;
+  /** Called after a change that succeeded in this process. Returns what removes it. */
+  onChange(listener: () => void): () => void;
+  limits(): QueueLimits;
+}

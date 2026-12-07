@@ -1,0 +1,393 @@
+/* The page's look. The shell writes no style and no markup of a card: a card's HTML is the
+   server's, and it finds its look here. Elements are styled as they are (a table, a form, a pre,
+   a button), so a card needs no class to be readable. The classes a card may use:
+   - .pill and .status with a status word: ok, warning, problem, info; queued, parked, leased,
+     open, done, failed, cancelled; pending, running, waiting, rejected, skipped
+   - .job and .stage with a status word; .board with .column; .list; .scroll for a box too long
+     for the card
+   - .row and .buttons for a line of fields or of buttons; .small, .muted, .mono, .bad, .nowrap
+   - on a button: .primary, .danger, .small
+   No font and no image is loaded: the system's fonts alone. */
+
+/* The palette of the two schemes. Every color that carries a text stands 4.5 to 1 out of its
+   background at the least, in its worst place too, a pill on the page: the test measures it. */
+
+:root {
+  color-scheme: light dark;
+  --page: #f4f5f7;
+  --card: #ffffff;
+  --ink: #1d2430;
+  --muted: #5d6779;
+  --line: #d8dde5;
+  --accent: #2557c7;
+  --green: #1d743c;
+  --blue: #2557c7;
+  --orange: #a44c08;
+  --amber: #8b5c00;
+  --red: #b3261e;
+  --grey: #5f6775;
+  --mono: ui-monospace, "Cascadia Mono", "Segoe UI Mono", Consolas, monospace;
+  --tone: var(--grey);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #13161c;
+    --card: #1b2029;
+    --ink: #e4e8ee;
+    --muted: #9aa4b4;
+    --line: #333b48;
+    --accent: #8fb8f8;
+    --green: #6ccb8b;
+    --blue: #8fb8f8;
+    --orange: #f0a860;
+    --amber: #d9b04c;
+    --red: #f08c85;
+    --grey: #98a2b3;
+  }
+}
+
+/* ---- what every element stands on ---- */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+}
+
+body { margin: 0; }
+a { color: var(--accent); }
+
+/* A card may hide part of itself until it is asked for. */
+[hidden] { display: none !important; }
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ---- the header: the company, its health, whether the page is live ---- */
+
+.top {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem;
+  padding: 0.6rem 1.25rem;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+}
+
+#company {
+  font-size: 1.15rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+/* Nothing is said of the health until the first state is on the page. */
+#health:empty { display: none; }
+
+#connection {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+#connection::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem; height: 0.5rem;
+  margin-right: 0.4rem;
+  border-radius: 50%;
+  background: var(--tone);
+  vertical-align: middle;
+}
+
+#connection.live { --tone: var(--green); }
+#connection.reconnecting { --tone: var(--amber); }
+
+/* ---- the cards: a grid that gives way on a narrow window ---- */
+
+#cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr));
+  gap: 1rem; align-items: start;
+  padding: 1rem 1.25rem 2rem;
+}
+
+/* The cards whose content is four columns, a list of stages or two hundred lines take the whole width. */
+[data-card="board"], [data-card="runs"], [data-card="events"] { grid-column: 1 / -1; }
+
+.card {
+  min-width: 0;
+  padding: 0.9rem 1.15rem 1.15rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+}
+
+.card > h2 {
+  margin: 0 0 0.6rem;
+  color: var(--muted);
+  font-size: 0.8rem; font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* A long line in a card folds, or scrolls in its own box: it never widens the card. */
+.card-body, #drawer-body { min-width: 0; }
+.card-body > :first-child, #drawer-body > :first-child { margin-top: 0; }
+.card-body > :last-child { margin-bottom: 0; }
+
+/* ---- a status word as a class gives what carries it a tone: the health of the header is such a pill ---- */
+
+.ok, .done { --tone: var(--green); }
+.running, .leased, .info { --tone: var(--blue); }
+/* The operator's turn: a to-do that waits, a run at its gate. */
+.open, .waiting { --tone: var(--orange); }
+.warning, .parked { --tone: var(--amber); }
+.problem, .failed, .rejected { --tone: var(--red); }
+.queued, .pending, .cancelled, .skipped { --tone: var(--grey); }
+
+#health:not(:empty), .pill {
+  display: inline-block;
+  padding: 0.05rem 0.6rem;
+  border: 1px solid var(--tone);
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--tone) 10%, transparent);
+  color: var(--tone);
+  font-size: 0.85rem; font-weight: 600; line-height: 1.5;
+  white-space: nowrap;
+}
+
+.status {
+  color: var(--tone);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* ---- the board, and the stages of a run ---- */
+
+.board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0.9rem;
+}
+
+.column > h3 { margin-top: 0; }
+.jobs, .stages { list-style: none; margin: 0; padding: 0; }
+
+.job {
+  margin: 0.35rem 0;
+  padding: 0.4rem 0.6rem;
+  border-left: 3px solid var(--tone);
+  border-radius: 0 0.35rem 0.35rem 0;
+  background: var(--page);
+  overflow-wrap: anywhere;
+}
+
+.job .title { font-weight: 600; }
+
+.stage {
+  display: flex; align-items: baseline; gap: 0.6rem;
+  padding: 0.3rem 0;
+  border-bottom: 1px dashed var(--line);
+}
+
+.stage::before {
+  content: "";
+  flex: none; align-self: center;
+  width: 0.6rem; height: 0.6rem;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+/* ---- lists, text, tables ---- */
+
+.list > * {
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.list > :last-child { border-bottom: 0; }
+
+/* A box too long for the card scrolls. The shell keeps its place through a redraw. */
+.scroll { max-height: 26rem; overflow: auto; }
+
+h3 { margin: 1rem 0 0.4rem; font-size: 1rem; }
+p, ul, ol { margin: 0.5rem 0; }
+ul, ol { padding-left: 1.25rem; }
+small, .small { font-size: 0.85rem; }
+.muted { color: var(--muted); }
+.bad { color: var(--red); }
+.nowrap { white-space: nowrap; }
+.mono, code { font-family: var(--mono); font-size: 0.9em; }
+code { padding: 0 0.25em; border-radius: 0.2rem; background: var(--page); }
+
+pre {
+  margin: 0.5rem 0;
+  padding: 0.6rem 0.75rem;
+  overflow: auto; max-height: 24rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  background: var(--page);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  font: 0.84rem/1.45 var(--mono);
+}
+
+pre code { padding: 0; background: none; font-size: 1em; }
+
+table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+
+th, td {
+  padding: 0.3rem 0.5rem;
+  border-bottom: 1px solid var(--line);
+  text-align: left; vertical-align: top;
+}
+
+th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+details { margin: 0.5rem 0; }
+summary { font-weight: 600; cursor: pointer; }
+hr { margin: 1rem 0; border: 0; border-top: 1px solid var(--line); }
+
+/* ---- forms and buttons ---- */
+
+form { margin: 0.8rem 0; }
+
+/* A field stands under its text; a box to tick stays on the line of its text. */
+label {
+  display: grid; gap: 0.2rem;
+  margin: 0.45rem 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+label:has(> input[type="checkbox"], input[type="radio"]) {
+  display: flex; align-items: center; gap: 0.45rem;
+}
+
+input:not([type="checkbox"], [type="radio"], [type="hidden"]), select, textarea {
+  max-width: 100%;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 0.35rem;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+}
+
+textarea { width: 100%; min-height: 4.5rem; }
+input[type="checkbox"], input[type="radio"] { margin: 0; accent-color: var(--accent); }
+
+button, .button {
+  display: inline-block;
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 0.35rem;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit; font-size: 0.9rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+button:hover, .button:hover { border-color: var(--accent); color: var(--accent); }
+/* On the accent and on the red, the card's own color reads in the light scheme and in the dark one. */
+button.primary { border-color: var(--accent); background: var(--accent); color: var(--card); }
+button.danger { border-color: var(--red); color: var(--red); }
+button.small { padding: 0.1rem 0.5rem; font-size: 0.82rem; }
+button:disabled { opacity: 0.55; cursor: default; }
+
+.row {
+  display: flex; flex-wrap: wrap; align-items: flex-end;
+  gap: 0.5rem 0.9rem;
+  margin: 0.5rem 0;
+}
+
+.row > label { flex: 1 1 10rem; }
+.buttons { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.5rem 0; }
+
+/* ---- the drawer: it slides in from the right, over the cards ---- */
+
+#drawer {
+  position: fixed; top: 0; right: 0; bottom: 0;
+  z-index: 20;
+  width: min(36rem, 100vw);
+  padding: 0.9rem 1.25rem 1.25rem;
+  overflow: auto;
+  background: var(--card);
+  border-left: 1px solid var(--line);
+  box-shadow: -0.5rem 0 1.5rem rgb(0 0 0 / 0.18);
+  animation: drawer-in 0.2s ease-out;
+}
+
+#drawer-close { float: right; }
+
+#drawer-title {
+  margin: 0 0 0.75rem;
+  padding-right: 5rem;
+  font-size: 1.2rem; font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+@keyframes drawer-in {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+
+/* ---- the toasts: lines at the bottom, over everything ---- */
+
+#toasts {
+  position: fixed; right: 1rem; bottom: 1rem;
+  z-index: 30;
+  display: flex; flex-direction: column; gap: 0.4rem;
+  width: min(30rem, calc(100vw - 2rem));
+  pointer-events: none; /* They cover nothing the operator may click. */
+}
+
+.toast {
+  padding: 0.55rem 0.85rem;
+  border-radius: 0.4rem;
+  background: var(--ink);
+  color: var(--page);
+  overflow-wrap: anywhere;
+  box-shadow: 0 0.25rem 0.75rem rgb(0 0 0 / 0.2);
+  animation: toast-in 0.15s ease-out;
+}
+
+.toast.error { background: var(--red); color: var(--card); }
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(0.5rem); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---- where a copy by hand selects its text: the browser kept the clipboard ---- */
+
+.hand-copy {
+  position: fixed; top: 50%; left: 50%;
+  z-index: 40;
+  width: min(48rem, calc(100vw - 2rem));
+  height: 40vh;
+  padding: 0.75rem;
+  transform: translate(-50%, -50%);
+  border: 2px solid var(--accent);
+  border-radius: 0.5rem;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 0.5rem 2rem rgb(0 0 0 / 0.35);
+  font: 0.85rem/1.45 var(--mono);
+}
+
+/* ---- a narrow window, and an operator who wants nothing to move ---- */
+
+@media (max-width: 40rem) {
+  #cards { grid-template-columns: 1fr; padding: 0.75rem; }
+  .top { padding: 0.5rem 0.75rem; }
+  #drawer { width: 100vw; border-left: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #drawer, .toast { animation: none; }
+}

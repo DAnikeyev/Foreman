@@ -1,0 +1,4 @@
+{
+  "name": "Research desk",
+  "modules": ["company/modules/desk.ts"]
+}
