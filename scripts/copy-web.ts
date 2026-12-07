@@ -1,6 +1,16 @@
-// Not built yet: smoke. The contract names this script and says what it does once it is built:
-// it copies `src/web` to `dist/web` and fails when `src/web/index.html` is not there. docs/ARCHITECTURE.md, section 7.16.
-// It declares no function, so its body is all there is: until the builder of the area writes it, running it says so.
-export {};
+// Copies the page's static files to dist/web, where the built server serves them from. The page is
+// plain files the typecheck and the compiler pass over, so the build has to carry it across itself.
+import { copyFileSync, mkdirSync, readdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-throw new Error('not built yet: smoke');
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const from = join(root, "src", "web");
+const to = join(root, "dist", "web");
+
+if (!readdirSync(from).includes("index.html")) {
+  console.error(`copy-web: ${join("src", "web", "index.html")} is not there: the page has no document to serve`);
+  process.exit(1);
+}
+mkdirSync(to, { recursive: true });
+for (const file of readdirSync(from)) copyFileSync(join(from, file), join(to, file));

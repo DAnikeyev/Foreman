@@ -38,8 +38,8 @@ JSON has no comments, and the kernel refuses a field it does not know, so nothin
 Work in a copy, never in this folder: a run writes a ledger and reports, and a copy starts empty. With the command line installed (`foreman`), from the folder of the copy:
 
 1. `foreman doctor` reads the ledger, the config files and the port. On a fresh copy it says `ok`.
-2. `foreman start` starts the console in a process of its own and opens the page.
-3. Put the fake worker in charge, so that no session is needed: `foreman settings set transport '{"id":"fake-cli"}'`. Foreman then starts the fake worker itself for every job that is ready, one at a time.
+2. Put the fake worker in charge, so that no session is needed: `foreman settings set transport '{"id":"fake-cli"}'`. The transport in force is read when the server starts, so set this before the next step; Foreman then starts the fake worker itself for every job that is ready, one at a time.
+3. `foreman start` starts the console in a process of its own and opens the page.
 4. **Start a run** on the page, or `foreman run start`. The run goes through `draft` and `review` and stops at `release`, with a to-do for the operator: **For you** on the board. Read `company/runs/<run>/verdict.json`, then **Continue** or **Reject**.
 5. Give the roles their tasks: **Run now** on a role, or `foreman timer on role:researcher` to turn its schedule on. The report lands under `company/reports/` and on the card **Reports**.
 6. `foreman stop` stops the console. A run that was going on is taken up where it stood at the next start.

@@ -1,21 +1,23 @@
-# Foreman architecture, version 0: the build contract
+# Foreman architecture, version 0
 
-This document is the contract that sixteen builders work from at the same time, each on one area, without talking to the others. It says what Foreman is, who owns which file, what every area exports and calls, what every contract is made of, and which tests each area must have. Where the brief left a question open, section 8 gives the answer this contract takes and the alternative.
+This document says what Foreman is and how the code that is here is put together: the areas and who owns which file, what every area exports and calls, what every contract between areas is made of, and which decisions the design takes. Where a decision had an alternative worth naming, section 8 gives the decision and the alternative.
 
 ## 0. How to read this document
 
-- Sections 1 to 5: every builder reads them.
+**What version 0 contains**: thirteen areas, each with its folder under `src` and its tests — foundation (the ledger, `src/core`), web-shell (the page's static files, `src/web`), jobs, timers, roles, pipeline, transports, health, usage, http, cli, modules, and app (the composition root, `src/app`) — with the example company (`examples`), the docs and the pack smoke beside them. **What it leaves out** is named in §1.4, plainly, once.
+
+- Section 1 is the big picture: what the process does and never does, the design rules, the non-goals.
+- Section 2 holds the rules of the codebase, for a contributor.
+- Section 3 says who owns which file; section 4, how areas depend on each other; section 5, one word for one thing.
 - Section 6 holds the cross-area contracts: what the areas promise each other.
-- Section 7 has one part per area: its files, its exports, what it calls, the tests it must have, and where the scope text of its brief differs from this document.
-- Section 8 lists every decision taken by default.
+- Section 7 has one part per area: its files, its declarations and exports, and what it calls in other areas.
+- Section 8 lists the decisions the design takes, each with the alternative.
 
 How to read the details:
 
 - **"Must" and "never" bind. "May" is allowed. "Should" is advice.**
-- A TypeScript block whose first line is `// path: <file>` is the exact content of that file's declarations. A `types.ts` is already written as its block says and belongs to the integrator alone: no builder edits it, adds to it or changes a name in it. What an implementation needs and the file lacks, the builder says in its result as a request to the integrator, and builds as far as the contract allows without it. Of the other blocks of this kind, `src/index.ts` is written too (the integrator's, §7.13); the helpers of §7.1, in `test/core/helpers`, the builder of foundation writes from theirs.
-- Every implementation file an area's part names is there as a stub. A function or a class the contract declares has its signature and its doc comment, and its body throws `not built yet: <area>`. A value the contract gives, a number or the name, holds it; any other value throws when it is read, but the texts a stub leaves empty (`VERSION`, `DEFAULT_AUTOMATION_PROMPT`). A file whose functions the contract does not declare holds a comment that says what it will hold. The two files of the wiring and `src/cli/main.ts` are as §7.11 says. The builder of the area replaces the stubs under its paths with real implementations and changes no declaration: a signature, a name or a doc comment of the contract stays as it is written.
-- A block titled **Exports** lists what the area's `index.ts` must offer, written as declarations. The bodies live in the area's other files.
-- A TypeScript or JavaScript block whose first line is `// excerpt: <file>` shows the lines of a contract as they are in that file. The whole block is in the area's part, and a line of an excerpt is a line of the whole.
+- A TypeScript block whose first line is `// path: <file>` shows the declarations of that file, as they are. A block titled **Exports** shows what the area's `index.ts` offers, and the bodies live in the area's other files.
+- A TypeScript or JavaScript block whose first line is `// excerpt: <file>` shows lines of that file as they are in it. The whole block is in the area's part, and a line of an excerpt is a line of the whole.
 - A message in double quotes inside backticks is the exact text a user sees. `{name}` is filled in as the section says.
 - Units. `ms`: milliseconds since the epoch, from the injected clock. `min`: minutes. Characters: UTF-16 code units, what `String.length` counts. Bytes: octets. Every moment in the ledger and in a JSON answer is `iso(ms)`: UTC, `YYYY-MM-DDTHH:MM:SS.sssZ`.
 - Section numbers in the form §6.2 are links within this document.
@@ -60,13 +62,15 @@ Each row names something version 0 must never contain, and what it does instead.
 
 ### 1.4 Not in version 0
 
-Not built now: fan-out shards, direct model API and idle-time transports, write-set checks, approval tiers, secrets, keeper, slots, journal, mailbox, planning bridge. A builder who finds that an area needs one of them stops and says so in the result.
+Not built in version 0: fan-out shards, direct model API and idle-time transports, write-set checks, approval tiers, secrets, keeper, slots, journal, mailbox, planning bridge.
 
-## 2. Rules every builder follows
+## 2. Rules of the codebase
+
+For a contributor. The structure test (`test/app/structure.test.ts`) holds several of them, and the typecheck holds 2.1.
 
 ### 2.1 Language and toolchain
 
-- TypeScript, run directly by Node 24 (type stripping). Erasable syntax only: no enums, no parameter properties, no namespaces, no angle-bracket assertions (write `x as T`).
+- TypeScript, run directly by Node 24 (type stripping). Erasable syntax only: no enums, no parameter properties, no namespaces, no angle-bracket assertions (write `x as T`). `erasableSyntaxOnly: true` in `tsconfig.json` makes the typecheck itself refuse them (D37).
 - `verbatimModuleSyntax` is on: a type is imported with `import type`.
 - A relative import ends in `.ts`. The build rewrites it to `.js`.
 - No framework and no dependency: Node built-ins, `node:test`, `node:assert/strict`.
@@ -76,8 +80,8 @@ Not built now: fan-out shards, direct model API and idle-time transports, write-
 
 ### 2.2 Files
 
-- Around 300 lines or less, split by responsibility. The structure test (§7.13) fails a file under `src` above 400 lines.
-- The Files table of an area in section 7 names the files of the area as they are before the area is built. A file the area adds that the table does not name, a split that the rule above asks for, goes with a shared request for its row (the file and what it holds): the integrator adds the row. A file is never written outside the paths of the area (§3).
+- Around 300 lines or less, split by responsibility. The structure test fails a file under `src` above 400 lines.
+- A file lives under the paths of its area (§3), and the Files tables of section 7 name the files that exist.
 - Comments say why, not what.
 - Static files of the page are `.html`, `.js` and `.css`; they are not type-checked and are copied to `dist/web/` by the build.
 
@@ -98,48 +102,39 @@ Not built now: fan-out shards, direct model API and idle-time transports, write-
 - A test never writes into the repository's example folder: it copies the example to a temporary folder.
 - A test that runs `doctor`, `start`, `stop` or `status` gives its company `server.port: 0`: then the command asks only a port of the test's own server, or none (§6.21), never the 8787 of the machine.
 - A test of a local time computes it with the `Date` getters from the fake clock; it never writes a zone offset.
-- The shared helpers are in `test/core/helpers`: inside the test root of foundation, so its builder writes them and no other builder does. Other areas import them and never edit them.
+- The shared helpers are in `test/core/helpers`; every area's tests import them and none edits them.
 - Each area's tests are in its own folder and import the area through its `index.ts`.
 
 ### 2.5 The public repository
 
 - No secret, token, credential, account handle or email address anywhere in the repository.
 - No personal absolute path and no machine name: not in code, comments, docs, tests or the example.
-- No code, text, name, file, person, channel, account or product of any private system. Read for the pattern elsewhere, then write your own here.
-- No figure that was measured on a private system, and no story about one.
-
-### 2.6 The scope text of a brief
-
-Each builder's brief carries a scope text, written before this document. Where the two differ, this document wins: the builder builds what this document says, also where the part below does not name the difference, and it names that difference in its result, so that this document can. The last part of each area in section 7, **Against the scope text**, names the differences that were found when this document was written, so that nobody has to weigh two texts for them.
-
-The paths an area may write are those of §3, the same as the first line of its part in section 7. A list of folders in a brief that nobody may touch names the folders of the other areas: when one of them is this area's own path, the path holds.
+- Nothing of any private system: no code, text, name, file, person, channel, account or product, and no figure that was measured on one.
 
 ## 3. Ownership
 
-| Area | Step | Paths | What lives there | Builder |
-|---|---|---|---|---|
-| foundation | 1 | `src/core`, `test/core` | The ledger and its migrations, errors, events, settings, ids, paths, the company file, the name and the version of the package, the context every area takes, and the test helpers (`test/core/helpers`) | Builder: foundation |
-| web-shell | 1 | `src/web`, `test/web` | The page's static files: the document, the generic shell, the style sheet | Builder: web-shell |
-| jobs | 2 | `src/jobs`, `test/jobs` | The one queue: ticks, tasks and to-dos; the validator registry; the queue settings | Builder: jobs |
-| timers | 2 | `src/timers`, `test/timers` | The timer registry and its table; the never-twice rule | Builder: timers |
-| roles | 3 | `src/roles`, `test/roles` | `roles.json`, the prompt builder, memory, the report protocol, report-section handlers, delegation | Builder: roles |
-| pipeline | 4 | `src/pipeline`, `test/pipeline` | Runs and stages, the engine, the step registry, hooks, the routine timer, `pipeline.json` | Builder: pipeline |
-| transports | 4 | `src/transports`, `test/transports` | The bridge and headless transports, the transport registry, `transports.json`, the worker loop, the automation prompt | Builder: transports |
-| health | 4 | `src/health`, `test/health` | Health findings, the codes, the sweep of the server: it ends the leases that ran out and opens a to-do when nobody comes | Builder: health |
-| usage | 4 | `src/usage`, `test/usage` | The usage rows and their sums | Builder: usage |
-| http | 5 | `src/http`, `test/http` | The loopback server: security, the route table, the page and media, the live stream, the state document | Builder: http |
-| cli | 5 | `src/cli`, `test/cli` | The command line: every command, one JSON line each | Builder: cli |
-| modules | 6 | `src/modules`, `test/modules` | The module registry, the `html` tag, the kernel's own modules and cards | Builder: modules |
-| app | 7 | `src/app`, `test/app` | The composition root, `serve`, the launcher, the module loader, the wiring of the command line, the structure test | Builder: app |
-| example | 8 | `examples`, `test/e2e` | The example company and its fake worker | Builder: example |
-| docs | 9 | `README.md`, `docs`, `test/docs` | The quick start, the company guide, the tests that keep the docs true | Builder: docs |
-| smoke | 9 | `scripts`, `smoke`, `test/smoke` | The build's copy step, the pack smoke and its consumer | Builder: smoke |
+| Area | Step | Paths | What lives there |
+|---|---|---|---|
+| foundation | 1 | `src/core`, `test/core` | The ledger and its migrations, errors, events, settings, ids, paths, the company file, the name and the version of the package, the context every area takes, and the test helpers (`test/core/helpers`) |
+| web-shell | 1 | `src/web`, `test/web` | The page's static files: the document, the generic shell, the style sheet |
+| jobs | 2 | `src/jobs`, `test/jobs` | The one queue: ticks, tasks and to-dos; the validator registry; the queue settings |
+| timers | 2 | `src/timers`, `test/timers` | The timer registry and its table; the never-twice rule |
+| roles | 3 | `src/roles`, `test/roles` | `roles.json`, the prompt builders, memory, the report protocol, report-section handlers, delegation |
+| pipeline | 4 | `src/pipeline`, `test/pipeline` | Runs and stages, the engine, the step registry, hooks, the routine timer, `pipeline.json` |
+| transports | 4 | `src/transports`, `test/transports` | The bridge and headless transports, the transport registry, `transports.json`, the worker loop, the automation prompt |
+| health | 4 | `src/health`, `test/health` | Health findings, the codes, the sweep of the server: it ends the leases that ran out and opens a to-do when nobody comes |
+| usage | 4 | `src/usage`, `test/usage` | The usage rows and their sums |
+| http | 5 | `src/http`, `test/http` | The loopback server: security, the route table, the page and media, the live stream, the state document |
+| cli | 5 | `src/cli`, `test/cli` | The command line: every command, one JSON line each |
+| modules | 6 | `src/modules`, `test/modules` | The module registry, the `html` tag, the kernel's own modules and cards |
+| app | 7 | `src/app`, `test/app` | The composition root, `serve`, the launcher, the module loader, the wiring of the command line, the structure test |
+| example | 8 | `examples`, `test/e2e` | The example company and its fake worker |
+| docs | 9 | `README.md`, `docs` | The quick start and the company guide |
+| smoke | 9 | `scripts`, `smoke` | The build's copy step, the pack smoke and its consumer |
 
-Shared files belong to the integrator and to nobody else: every file named `types.ts`, `src/index.ts`, `package.json`, `tsconfig.json`, `tsconfig.build.json`, `.github/workflows/ci.yml`, `test/index.test.ts`, `.gitignore`. No builder makes a change in a shared file: it asks for it in its result, and the integrator makes it. Two changes are waited for, each asked for by the area that needs it (below).
+Shared files are outside every area: every file named `types.ts`, `src/index.ts`, `package.json`, `tsconfig.json`, `tsconfig.build.json`, `.github/workflows/ci.yml`, `test/index.test.ts`, `.gitignore`. A change to one is a change to the whole kernel's surface, and it is made deliberately and alone.
 
-No file is written by one builder and then by another. The wiring of the command line is two files, one for each area: `src/app/wiring.ts` holds `deps`, as a stub now and in full once app is built (§7.13); `src/cli/wiring.ts` is one line that re-exports it, is already written, and is changed by nobody (§7.11).
-
-The two changes. `erasableSyntaxOnly` goes into `tsconfig.json` (D37): the builder of foundation asks for it in its first result, as a shared request (§7.1); the integrator applies it before the check of step 1; and from that check on the typecheck itself refuses an enum, a namespace and a parameter property, which the structure test holds (§7.13, test 40). And once the smoke area is built, `scripts.build` of `package.json` runs the copy of the page: the builder of smoke asks for it (§7.16). Every other shared file is already as this document says: `src/index.ts` is the public API of §7.13 from the first step on, and it exports `NAME` from the first step on.
+One file has one owner; two areas that need it are wired together, not written over each other. The wiring of the command line is two files, one for each area: `src/app/wiring.ts` holds `deps`, app's; `src/cli/wiring.ts` is one line that re-exports it (§7.11).
 
 ## 4. How areas depend on each other
 
@@ -215,7 +210,7 @@ The board's four columns and the job states: **Queued** lists `queued` and `park
 2. Opening always runs one `BEGIN IMMEDIATE` transaction, whatever the version: the version is read inside it, and every migration that is missing is applied inside it. `BEGIN IMMEDIATE` takes the write lock, so two processes that open one new file apply the migration once: the second waits for the first. A migration's `sql` is applied as it is, and its first line sets `PRAGMA user_version`, so the version moves with the change or not at all.
 3. Additive only. A migration may `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS` and `ALTER TABLE … ADD COLUMN`. It never drops, renames or retypes, and it never changes a row. A migration that has shipped is never edited: a change to the schema is a new migration at the end of the list.
 4. A file whose `user_version` is higher than the newest migration is refused and nothing is written: `this ledger was written by a newer Foreman (schema {n}; this one knows {m})`.
-5. An area that needs a column this section does not list does not add it. It says so in its result; the integrator adds a migration.
+5. An area that needs a column this section does not list does not add it: a new column is a new migration at the end of the list (rule 3).
 
 **Tables and who writes them.**
 
@@ -851,7 +846,7 @@ Example:
 }
 ```
 
-`cli` is left out in the sample, as it is in most companies: its default, `foreman`, is what a company has after `npm install -g .` (§7.15). A company whose workers cannot call `foreman` by its name gives `cli` as they start it there; a relative path of that value is from the folder the worker's session is in, so an absolute one is the safer.
+`cli` is left out in the sample, as it is in most companies: its default, `foreman`, is what a company has once the package is on the path (§7.15). A company whose workers cannot call `foreman` by its name gives `cli` as they start it there; a relative path of that value is from the folder the worker's session is in, so an absolute one is the safer.
 
 #### 6.5.4 `roles.json`
 
@@ -870,7 +865,7 @@ One object with one field, `roles`: an array. A role has exactly these ten field
 | `manages` | array of strings | 0 or more role ids of this file: the roles the operator grants to this one (§6.10). None is the role itself, none twice |
 | `scheduleDefault` | a timer spec | §6.4.1. The spec the role's timer starts with, disabled |
 
-**The placeholders** (the same rule in `roles.json` and in `pipeline.json`). A path of `writes` and of `reads` may hold `<day>`, `<job>`, `<role>` and `<run>`. They are filled when the job is made, by the builders of roles (§7.5), before the prompt is stored: `reportPath` fills `<day>`, `<job>` and `<role>`; the builders use it for every path of a task and of a tick, and `buildTickPrompt` fills `<run>` besides, with the id of the run it is given. `<day>` is the local day the job was queued (`YYYY-MM-DD`), `<job>` the job's id, `<role>` the role's id and `<run>` the run's id. `<run>` is refused in `roles.json`, where no run is: `company/config/roles.json: roles[{i}].writes[{j}].path: <run> stands for a run, and a task has none`. A line of text is never filled, and one of the four in a line is refused when the file is read, so that nobody waits for it: `{where}: <{word}> is filled in a path, never in a line of text: name the file in writes or in reads`. The lines of text are a `task` line, a line of `notReads`, a `rule`, a `command`, a `shape` and a title. A `{word}` of the five command strings (§6.5.3) is another thing: it is filled there and nowhere else.
+**The placeholders** (the same rule in `roles.json` and in `pipeline.json`). A path of `writes` and of `reads` may hold `<day>`, `<job>`, `<role>` and `<run>`. They are filled when the job is made, by the prompt builders of roles (§7.5), before the prompt is stored: `reportPath` fills `<day>`, `<job>` and `<role>`; the prompt builders use it for every path of a task and of a tick, and `buildTickPrompt` fills `<run>` besides, with the id of the run it is given. `<day>` is the local day the job was queued (`YYYY-MM-DD`), `<job>` the job's id, `<role>` the role's id and `<run>` the run's id. `<run>` is refused in `roles.json`, where no run is: `company/config/roles.json: roles[{i}].writes[{j}].path: <run> stands for a run, and a task has none`. A line of text is never filled, and one of the four in a line is refused when the file is read, so that nobody waits for it: `{where}: <{word}> is filled in a path, never in a line of text: name the file in writes or in reads`. The lines of text are a `task` line, a line of `notReads`, a `rule`, a `command`, a `shape` and a title. A `{word}` of the five command strings (§6.5.3) is another thing: it is filled there and nowhere else.
 
 **The standing instructions are never written by a job.** A path of `writes` that is `paths.instructions` is refused when the file is read: `company/config/roles.json: roles[{i}].writes[{j}].path: the standing instructions are the operator's: no job writes them`, and the same words for `company/config/pipeline.json: pipelines[{i}].stages[{j}].writes[{k}].path`. `enqueue` refuses it again once the placeholders are filled (§6.2.13).
 
@@ -953,7 +948,7 @@ The standing instructions. The file belongs to the operator alone: no task, no c
 
 #### 6.6.1 What a prompt is
 
-A prompt is text. It is built once, when the job is queued, and stored whole in `jobs.prompt`; it is never changed. It is self-contained: a worker needs nothing else to do the work and to report. It names paths and commands; it never carries the content of a file, a number from the ledger or a status. The builder is roles' (§7.5): `buildTaskPrompt` for a task and `buildTickPrompt` for a tick.
+A prompt is text. It is built once, when the job is queued, and stored whole in `jobs.prompt`; it is never changed. It is self-contained: a worker needs nothing else to do the work and to report. It names paths and commands; it never carries the content of a file, a number from the ledger or a status. The prompt builder is roles' (§7.5): `buildTaskPrompt` for a task and `buildTickPrompt` for a tick.
 
 #### 6.6.2 The sections, in their order
 
@@ -1031,7 +1026,7 @@ The charter is a path in the prompt, never its content: its size is the operator
 
 The report of a job is the first path of its `writes`. When the accepted job is a task, or a tick whose report ends in `.md`, the report protocol runs inside the transaction that accepts it (§6.2.8, step 6). It is roles' accept step, `reportProtocol(handlers, queue)`, given to the queue by the composition root: first the lines that ask for the operator, then the section handlers (§6.9).
 
-**A line that asks for the operator.** A line asks when, after an optional list marker (`-`, `*`, `+`, `1.` or `1)`), an optional bold mark (`**` or `__`) and spaces, it says `Needs the operator:` in any case. The title is the text after the colon, without bold marks, trimmed. An empty title opens nothing.
+**A line that asks for the operator.** A line asks when, after an optional list marker (`-`, `*`, `+`, `1.` or `1)`) and spaces, it says `Needs the operator` in any case, wrapped in an optional bold mark (`**` or `__`), the colon inside the bold or after it: `- **Needs the operator:** fix it` and `- **Needs the operator**: fix it` both ask. The title is the text after the colon, trimmed, without the bold marks that were the label's own or that enclose the title whole; a mark inside stays. An empty title opens nothing.
 
 **What it makes.** One to-do for each title, through `openTodo`: kind `todo`, status `open`, origin `report`, `parentId` the job, `task` the whole line as its one line, `note` = `asked for by the {role} job {id}: {job title}`. The title is cut to 200 characters. The same title twice in one report opens one to-do. The ids of the to-dos go into `result.todos` and into the event `job.done`.
 
@@ -1190,6 +1185,8 @@ export interface TransportState {
 6. `stop()` stops every child by its handle, waits for the exits, ends every attempt, and resolves.
 
 The prompt goes through a file, never through the command line: a prompt is long, and a command line is visible to every process.
+
+**What a halt stops.** When a job is cancelled, when its lease is near its end, or when the server stops, the transport stops the worker program itself, by its handle (steps 4 to 6). Helpers that the program started of its own are not stopped: a worker program that starts helpers stops them itself before it exits.
 
 ### 6.13 The worker loop and its stop conditions
 
@@ -1444,7 +1441,7 @@ The server is for one person at one machine. It holds no secret. What it must ke
 
 1. **Loopback only.** The server binds `127.0.0.1` and nothing else.
 2. **The host check.** `Host` must be exactly `127.0.0.1:{port}` or `localhost:{port}`. Anything else is 403, `the server answers only on its own address`. It stops a page of another site from being read under its own name.
-3. **The token.** Every POST carries the token in the header `tokenHeader` (default `X-Foreman-Token`), compared in constant time. Missing or wrong: 403, `a POST needs the token in the {tokenHeader} header`. The token is 24 random bytes in hex, new at every start of the server. The page has it in its own HTML, which only a script of the same origin can read. No JSON answer carries it. The launcher reads it from `server.json` (§6.21).
+3. **The token.** Every POST carries the token in the header `tokenHeader` (default `X-Foreman-Token`), compared in constant time. Missing or wrong: 403, `a POST needs the token in the {tokenHeader} header`. The token is 24 random bytes in hex, new at every start of the server. The page has it in its own HTML, which only a script of the same origin can read. No JSON answer carries it. The launcher reads it from `server.json` (§6.21), which is written readable by the user alone (mode `0o600`, where the system knows modes): the file carries the token, which is the one power of the server.
 4. **A GET never changes anything.** Taking a job is a POST.
 5. **Two methods.** GET and POST. Any other is 405, `only GET and POST are answered`.
 6. **The body.** At most `limits.bodyBytes` bytes: 413, `the body is too large`. A JSON object, or empty: 400, `the body is not valid JSON`, or `the body must be a JSON object`.
@@ -1682,7 +1679,7 @@ The launcher is `start`, `stop`, and what `status` and `doctor` know about the s
 |---|---|
 | `foreman.db`, `foreman.db-wal`, `foreman.db-shm` | The ledger |
 | `foreman.log` | What `serve` wrote to stdout and stderr when the launcher started it. Each start adds `--- started {iso} by the launcher ---` |
-| `server.json` | Written by `serve` once it is up (§7.13): `{ pid, port, token, startedAt, root, version }`. Removed at a graceful stop. The launcher alone reads it |
+| `server.json` | Written by `serve` once it is up (§7.13): `{ pid, port, token, startedAt, root, version }`, readable by the user alone — it carries the token. Removed at a graceful stop. The launcher alone reads it |
 | `prompts/` | The prompt files of the headless transport |
 
 **The port.** `server.port` of the company file, 8787 by default; `0` takes any free port, and then `server.json` and the line of `serve` say which. The port a launcher command asks (`start`, `stop`, `status`, and `doctor`, §6.20) is that of the file; when that is `0`, it is the `port` of `server.json`, which is there while a server runs; when there is no file either, there is nothing to ask: `start` goes on to step 2, `stop` says `running: false`, `status` says `running: false` with `address` null, and `doctor` probes nothing. It is `launcherProbe` that asks for `status` and for `doctor` (§7.13), and says which port it asked; `start` and `stop` ask themselves. So a company with `server.port` 0 never gets a second server from `start`, and a test gives its company that port, so that no test asks a port of the machine (§2.4).
@@ -1702,14 +1699,14 @@ The launcher is `start`, `stop`, and what `status` and `doctor` know about the s
 
 **`stop`.**
 
-1. It asks `/api/health`. Nothing answers and there is no `server.json`: `{ ok: true, running: false }`. Nothing answers and there is a `server.json`: it is stale; the file is removed, and the line is `{ ok: true, running: false, removed: "a stale server.json" }`.
+1. It asks `/api/health`. Nothing answers — or what answers is no server of Foreman — and there is no `server.json`: `{ ok: true, running: false }`. The same with a `server.json` there: it is stale; the file is removed, and the line is `{ ok: true, running: false, removed: "a stale server.json" }`.
 2. Another company's server answers: `port {n} is held by Foreman of another company ({other root}): nothing was stopped`.
-3. This company's server answers. The runs that are active (`queued`, `running`, `waiting`) are read first, with the stage a `running` run is at. Then the graceful way: when `server.json` names the pid the server named, `POST /api/stop` with its token, and the server has 10 s to stop answering. It still answers, or there is no token: `process.kill(pid)`, and 5 s. Only a pid the server named over HTTP is stopped, never one read from a file alone.
+3. This company's server answers. The runs that are active (`queued`, `running`, `waiting`) are read first, with the stage a `running` run is at. Then two must name the same process before anything is stopped: the answer of `/api/health`, which anybody who holds the port can give, and `server.json`, which the server of this company wrote. When the answer gives no pid, or `server.json` is not there, or the two name different pids, nothing is stopped and nothing is changed: `the server on {address} says it is process {pid} and {server.json names process {other}|there is no server.json}: nothing was stopped`. When they agree, the graceful way: `POST /api/stop` with the token of `server.json`, and the server has 10 s to stop answering. It still answers, or the file gave no token: the pid is killed, and has 5 s; where the system has signals, one that still answers is killed with the signal no process answers, and has 5 s more. One that still answers after that is not said to be stopped: `the server on {address} still answers after it was killed: it was not stopped`, with the runs. A killed server removes no file of its own: its `server.json` is stale from then on, and is removed and said.
 4. `{ ok: true, stopped: pid, graceful, runs: [{ id, status, stage }] }`. A run that was going on is taken up where it stood at the next start.
 
 **`POST /api/stop`** answers `{ ok: true }`, then stops the server as `stop()` does (§7.13): the server closes and the streams end, then the sweep, the timers, the transport and the engine stop, each waited for; `server.json` is removed, the event `app.stopped` is written, and then the ledger is closed. Then the process ends with the code 0 by itself: nothing is left on its event loop, and nothing calls `process.exit` (§7.11). `serve` stops the same way on `SIGINT` and on `SIGTERM` where the system has them.
 
-**One server a company.** Two servers on one ledger would both run the timers and the transports. The port keeps it from happening: `start` never starts a second, and a second `serve` on the same port fails with `port {n} is taken`. It finds that before it starts anything, so it ends with the code 1 and nothing of it keeps running (§7.13).
+**One server a company.** Two servers on one ledger would both run the timers and the transports. `serve` refuses before it listens when a server of this company answers already — on the port of the company file, or on the one `server.json` names when `server.port` is 0 — with `a server of this company already answers on port {n} (process {pid}): stop it first`, without the process when the answer gave none; it refuses before anything of its own is started, so nothing of it keeps running (§7.13). `start` never starts a second, and a `serve` on a port that another holds fails with `port {n} is taken`, also before it starts anything.
 
 **`status`** asks `/api/health` too. When the server answers, `running` is true and `app` is what it said. When nothing answers, `running` is false, `app` is null, and the counts come from the ledger.
 
@@ -1833,11 +1830,11 @@ The spec in words: `every {n} min`, `daily at {time}`, `weekly on {weekday name}
 
 ## 7. The areas
 
-Every part has the same pieces: the files, the declarations (the `types.ts` of the area, already written; four areas have none), the exports (what `index.ts` offers; those four have none), what the area calls in other areas, the tests it must have, and where the scope text of the area's brief differs from this document (§2.6). A test is one edge, and every test in the list is written.
+Every part has the same pieces: the files of the area, the declarations (the `types.ts` of the area; four areas have none), the exports (what `index.ts` offers; those four have none), and what the area calls in other areas.
 
 ### 7.1 foundation: the ledger and what every area stands on
 
-**Builder: foundation. Step 1. Paths: `src/core`, `test/core`.**
+**Step 1. Paths: `src/core`, `test/core`.**
 
 #### Files
 
@@ -2180,75 +2177,10 @@ export function json(answer: Answer): unknown;
 
 Node built-ins only.
 
-#### The tests foundation must have (`test/core`)
-
-The ledger:
-
-1. A new ledger: the folder and the file are made, `schemaVersion` is 1, the journal mode is `wal`, and the tables are exactly those of §6.1.
-2. Opening it again changes nothing: the same tables, the same columns, the same rows.
-3. A file whose `user_version` is higher than the newest migration is refused with the message of §6.1, and nothing is written.
-4. A file that is not a SQLite database: `ledger.unreadable`, and the SQLite message.
-5. Two processes open one new file at once: the migration is applied once, and both succeed (a child process is started with `process.execPath` and stopped by its handle).
-6. A ledger whose write lock is held (a second connection with an open `BEGIN IMMEDIATE`): `openLedger` waits `busyTimeoutMs` and throws `ledger.locked` with the SQLite message; a plain read is not blocked; with the lock released the opening succeeds at once.
-7. `tx` undoes everything when the change throws.
-8. `tx` inside `tx`: the undo of the outer undoes both; and an inner change that throws, inside an outer that catches its error, undoes the inner change alone and leaves the outer's, which commits.
-9. A `tx` whose change returns a promise throws, and nothing is committed.
-10. `tx`, `query` and `execute` on a closed ledger throw.
-11. A boolean parameter is refused with a message that names its place; `1` and `0` are bound.
-12. `nextId` gives `j-1`, `j-2`, … with the prefix of the company; two contexts on one ledger never give one number twice.
-13. `closeCtx` and then `removeDir` succeed on Windows.
-
-Events:
-
-14. `addEvent` returns a growing id; `recentEvents(3)` gives the newest three, newest first.
-15. `eventsBefore(id)` skips the newest; `limit` is honored; `eventsAfter(id)` gives the newer ones, oldest first.
-16. `data` comes back as it was written; text that is not JSON comes back null.
-17. An event with no job and no run has null there.
-
-Settings:
-
-18. A section with no row: its defaults.
-19. A stored section over the defaults: only the stored fields change.
-20. A stored field of the wrong type, out of range, or unknown: `ConfigError` names the section, the field and what is wrong.
-21. `changeSettings` changes the given fields, keeps the others, writes `updatedAt` and the event `settings.changed`, and is one transaction.
-22. `changeSettings` with a section nobody defined: `Refusal` (404).
-23. `validate` of a section runs after the fields at a `changeSettings` alone, and its `ConfigError` gets through: nothing is written. `readSettings` runs no `validate`: a stored section that `validate` would refuse is given as it is.
-
-Paths and the company file:
-
-24. `isPlainRelative` says yes to `company/reports/a.md` and no to `/a`, `C:/a`, `a/../b`, `a/./b`, `a//b` and `a\b`.
-25. `inside` refuses `..`, an absolute path outside, and a path that leaves the root after resolving; it accepts a relative path and an absolute path inside.
-26. `toRelative` gives forward slashes; it refuses a path outside.
-27. `samePath` is true for the same text, and for a different case only on `win32` and `darwin`.
-28. `companyPaths` gives the paths of §6.5.1 and §6.21 from the defaults and from a `paths.state` that is given.
-29. No `company.json`: the defaults, and the name of the root folder.
-30. An unknown field: `ConfigError` with the file, the field and the list.
-31. A field of the wrong shape: the message quotes what was given.
-32. `ids.run` that begins with `ids.job`: refused.
-33. `commands.done` without `{file}`: refused.
-34. `fillCommand` fills every placeholder; `{worker}` and `{reason}` have their defaults; an unknown `{word}` is refused.
-35. `readJsonFile` of a missing file gives `{}`; of text that is not JSON, `ConfigError` with the file.
-36. `openCtx` on a folder without `company/` makes the state folder and the ledger.
-37. `NAME` is `"foreman"`; `VERSION` is the `version` of the `package.json` of the package.
-38. A field of a list: `changeSettings` takes an array and a text of items separated by commas and blanks; an item out of range is refused with its place; an empty text changes nothing.
-39. The fake worker program: with a prompt file it writes the file the prompt names, writes its line to the log and exits 0; `FAKE_WORKER_EXIT` gives another code; `--sleep` makes it wait.
-
-**One shared request this area makes.** The builder of foundation asks in its first result that `erasableSyntaxOnly: true` be added to the `compilerOptions` of `tsconfig.json` (§3, D37): the rule of §2.1 is checked by the typecheck only through that option. The integrator applied the request before the check of step 1: `erasableSyntaxOnly: true` is in the `compilerOptions` of `tsconfig.json`.
-
-#### Against the scope text
-
-The scope text of the brief and this document say different things in six places; this document holds.
-
-- *Settings kept over the file: a company file is the default and the ledger holds only overrides; exactly one of the two wins per key.* No setting is in both places. Each setting has one home (§6.23, D14): the structure of the company in the files, and what changes while it runs in the ledger. So one of the two always wins, and it is known in advance: `company.json` refuses the key of a section that lives in the ledger, and the ledger never lays a value over a value of a file.
-- *The context object every area receives (config, paths, ledger, control).* `Ctx` has no control. The control of a stage is `StageControl`, pipeline's (§7.6).
-- *The process controls: cancel, timeout, an orderly shutdown that lets in-flight work land.* They are not foundation's: `StageControl`, `Engine.stop()` and the recovery of a run are pipeline's (§6.3.5), and the stop of the launcher is app's (§6.21). Foundation has the errors, the clock, the ledger and the helpers of the tests.
-- *A test helper that makes a temporary company folder and removes it without failing on an open handle.* It is `makeWorld`, in `test/core/helpers`, inside the test root of this area.
-- *Safe JSON read and write.* The read is `readJsonFile`. There is no write: a config file is written by `init`, once (§6.18), and by the operator after; a file that is wrong is refused by its message (§6.5.2).
-- *Nothing here knows what a job, a role or a run is.* It knows their ids alone: the prefixes of the ids of runs and of jobs (`ids` of the company file, `nextId`), and the `jobId` and `runId` an event carries. It knows no role, and no state of a job or of a run.
-
+**A rule the typecheck holds.** `erasableSyntaxOnly: true` is in the `compilerOptions` of `tsconfig.json` (D37): the rule of §2.1 is checked by the typecheck through that option.
 ### 7.2 web-shell: the page's static files
 
-**Builder: web-shell. Step 1. Paths: `src/web`, `test/web`.**
+**Step 1. Paths: `src/web`, `test/web`.**
 
 This area has no declarations and no exports: no `types.ts`, no `index.ts`. Nothing of it is imported by another area.
 
@@ -2341,35 +2273,9 @@ The only `innerHTML` of the shell receives an `html` that the server rendered. T
 #### What web-shell calls
 
 Nothing in `src`. Node built-ins in the tests.
-
-#### The tests web-shell must have (`test/web`)
-
-1. `index.html`: each of the two placeholders is there once; one script, with `src`; one style sheet; no inline script, no `<style>`, no `on…` attribute and no `style` attribute; no `http://` or `https://`.
-2. `shell.js` passes `node --check` (a child process, stopped by its handle), and has no `eval(` and no `new Function(`.
-3. `style.css` has no `url(` that is not relative.
-4. `render` with no cards leaves `#cards` empty.
-5. `render` with three cards makes three sections in the order of `order`, whatever the order of the list, each with its `html`.
-6. A second `render` reuses the sections and replaces the `html`; a card that is gone is removed; the scroll position is kept.
-7. `#health` has the class of `state.health.status`; `#company` has the name.
-8. A click on `[data-post]` sends one POST to that path, with the token in the header the meta tag names and the body from `data-body`.
-9. A form with `data-post` sends its fields: a text, a number, a checkbox that is off, and a `select` with `multiple`.
-10. `data-confirm` with a no: nothing is sent.
-11. An answer with `ok: false`: a toast with its `error`, and no reload.
-12. An ok answer: the state is loaded again; `data-copy-path` copies `job.prompt` of the answer; `data-toast` shows its text.
-13. `[data-drawer]` sends the GET and fills the drawer; `[data-close]` empties and hides it.
-14. A `change` message loads once when three come in 100 ms.
-15. A stream that is not open shows `reconnecting`.
-16. A state of `health.status` `problem` colors the pill as a problem (the class is one of `ok`, `warning`, `problem`).
-17. A click on `[data-copy-text]` copies its text through the clipboard it was given and sends nothing.
-18. With no clipboard, and with a `writeText` that refuses: a click on `[data-copy-text]` selects the text in a `<textarea readonly>`, shows `Not copied: the text is selected, copy it by hand`, and sends nothing.
-
-#### Against the scope text
-
-The scope text of the brief asks for cards (health, the board, roles, the tick queue, the event log, settings, a drawer), for DOM builders and for reducers that fold a state document into a view. None of them is this area's in this contract (D26): a card is HTML that a module renders on the server (§6.15), the modules area writes the kernel's (§7.12), and the shell puts that HTML on the page and builds none from data. What the scope text says and this document keeps: the page talks to the routes and to the state document; the drawer is opened by `[data-drawer]`; text is never made HTML by the shell; the pure parts are tested in Node. The three files of the table are the area before it is built (§2.2). Where the scope text says *so use relative URLs only*: the page is served at `/` (§6.17), and every URL it uses is on its own origin. `shell.js` and `style.css` are relative to the page, and `/api/state` and `/api/stream` begin with one slash, which names a path of that origin and never another host.
-
 ### 7.3 jobs: the one queue
 
-**Builder: jobs. Step 2. Paths: `src/jobs`, `test/jobs`.**
+**Step 2. Paths: `src/jobs`, `test/jobs`.**
 
 #### Files
 
@@ -2597,60 +2503,9 @@ export function createQueue(ctx: Ctx, options?: QueueOptions): Queue;
 #### What jobs calls
 
 Foundation only: `Ctx`, the ledger functions, `nextId`, `addEvent`, `readSettings`, `Refusal`. The report protocol is not jobs': it comes in as an `AcceptStep`. The validators come in through `QueueOptions.validators`. There is no usage hook: the queue writes `job_attempts` itself (§6.11).
-
-#### The tests jobs must have (`test/jobs`)
-
-1. `enqueue`: the job is `queued`, `availableAt` is `createdAt`, `attempts` is 0, `maxAttempts` is 3, `promptChars` is the prompt's length, and the event is `job.created`.
-2. `enqueue` refuses an empty prompt, no file to write, an empty title and a path that is not plain relative, each with its message.
-3. `leaseNext` on an empty queue gives null.
-4. `leaseNext` leases the oldest: `leasedBy`, `leaseUntil` is 30 min ahead, `attempts` is 1, a `job_attempts` row with `outcome = running`, and the event `job.leased`.
-5. A job in a backoff is not leased; it is when the clock passes its `availableAt`.
-6. Fairness: a tick and a task ready, and the last lease was a tick: the task goes first; and the other way round.
-7. Fairness over five leases: the kinds alternate, whatever the ages of the jobs.
-8. Fairness survives a new process: a second `Queue` on the same ledger continues the alternation.
-9. `kind: "task"` never gives a tick; `role` keeps only that role's jobs.
-10. Within a kind, a job the operator queued later goes before one a timer queued.
-11. A to-do is never leased.
-12. `expire`: a lease that ran out puts the job back with a backoff of 1 min, `error = after 1 attempt: the lease ran out`, and the attempt `lease-expired` with its `wallMs`. A second `expire` returns 0.
-13. Three failed attempts: the third makes the job `failed`, with `doneAt` and `after 3 attempts: …`; `leaseNext` never gives it again; the event is `job.failed`.
-14. With `attempts = 5` the backoffs are 1, 5, 15 and 60 min.
-15. `fail` on a job that is not leased, and on an id nobody knows: the refusals of §6.2.13.
-16. `complete` with a file the job does not name: the refusal lists the files.
-17. `complete` with a named file missing, empty, and too large: the three lines of §6.2.8.
-18. A validator with problems: one refusal with all of them; the job stays `leased`; the worker fixes the file, reports again, and it is accepted.
-19. An accepted job: `done`, its `result`, its attempt `done` with the time it took, and the event `job.done`.
-20. An accept step that throws `Refusal`: the job is still `leased`, its attempt still `running`, and nothing the step wrote is there.
-21. The lease runs out while the validators run (the validator advances the clock and calls `expire`): the refusal of §6.2.8, step 6.
-22. A report that arrives after its lease ran out is refused.
-23. `complete` and `fail` on a to-do: the refusal that names `job done`.
-24. Cancel: a queued job at once; a leased job gets `cancelRequested` and stays `leased`; then `fail`, `complete` and `expire` each make it `cancelled`; a done job is refused.
-25. The cascade: a cancelled parent takes its queued children, marks its leased ones, and leaves a done one.
-26. Park: a queued job is parked and never leased; a leased job and a parked job are refused with their messages.
-27. Retry: a failed job and a parked job are `queued` with `attempts = 0` and `availableAt = now`; a job in a backoff is ready at once; a tick is refused with the message about its run.
-28. `openTodo`: `open`, never leased; the same `onceKey` twice gives the first job back; `finishTodo` makes it `done`, and a second call is refused.
-29. `cancelRunJobs`: queued ticks are cancelled, leased ticks are marked, done ticks are untouched, and the number is right.
-30. `onChange` is called once for a change that succeeded and not for a refusal; the returned function removes the listener.
-31. `leaseMinutes` changed between two leases changes the second lease only.
-32. Two queues on one ledger never hand one job to both.
-33. A prompt with an emoji counts it as two characters.
-34. The prompt of a handout is the whole prompt; a view has none.
-35. Nothing was ever leased (`lastKind` is null) and a tick and a task are ready: the tick goes first.
-36. `park` on a queued tick and on a failed tick: refused with the message of §6.2.10.
-37. `openTodo` with `task` keeps its lines; without `task` the title is its one line.
-38. `enqueue` with a path that is the standing instructions of the company: refused (§6.2.13).
-39. A hundred ready ticks and one task: nothing was ever leased, so the first lease takes a tick and the second the task, whatever the ages; the task never waits behind more than one lease.
-
-#### Against the scope text
-
-The scope text of the brief and this document say different things in three places; this document holds.
-
-- *A usage hook (an interface the usage area fills).* There is none. The queue writes `job_attempts` itself, in the transaction of the lease and of the end of the attempt (§6.11, D40); the usage area reads it.
-- *Expose what the pipeline needs for the stage's limit, which starts when the tick is claimed.* A `job` stage has no limit at all in this contract (D8): waiting is not work, so nothing starts at the claim. What the pipeline reads of a tick is its status, its `attempts`, and the `startedAt` of its current attempt in `job_attempts`.
-- *A validator registered by role id (an interface the roles area fills).* The registry is this area's (`createValidatorRegistry`). The composition root fills it from the modules; roles has no part in it.
-
 ### 7.4 timers
 
-**Builder: timers. Step 2. Paths: `src/timers`, `test/timers`.**
+**Step 2. Paths: `src/timers`, `test/timers`.**
 
 #### Files
 
@@ -2772,37 +2627,9 @@ export function createTimers(ctx: Ctx): Timers;
 #### What timers calls
 
 Foundation only. The routine and the schedules of the roles are definitions that other areas register (§7.5, §7.6).
-
-#### The tests timers must have (`test/timers`)
-
-1. `nextAt`: an interval adds its minutes; a daily is today while its time is ahead, else tomorrow; a weekly finds the next seven days; a one-shot in the past gives null.
-2. `readSpec` refuses the field of another kind, `everyMinutes` out of range, a `time` that is not `HH:MM`, a `weekday` out of 0 to 6, a kind nobody knows and an `at` that cannot be read; each message names the field and the shape to give.
-3. `register` makes a disabled row with the definition's spec and no next run; a second registration of the id throws; a row that is there keeps its spec.
-4. `set` with `enabled: true` sets the next moment from now; `enabled: false` clears it; both write `timer.changed`.
-5. `set` with a one-shot whose `at` has passed is refused.
-6. `check` with nothing due fires nothing.
-7. A due timer fires once: a second `check` at the same moment fires nothing.
-8. Never twice across a restart: a second `Timers` on the same ledger does not fire the moment again.
-9. Three days down: a daily timer fires once, and its next moment is after now.
-10. No drift: an interval of 60 min checked 20 min late keeps the next moment at due plus 60 min.
-11. The clock set back after a moment fired: nothing fires until a moment has passed again.
-12. The clock set forward over a moment: it fires once.
-13. An action that throws after it wrote a row: the row is not there, `lastError` holds the message, the event is `timer.failed`, and the moment is spent.
-14. An action that returns `skipped`: the event is `timer.skipped`, and the moment is spent.
-15. Two `Timers` on one ledger call `check` at the same moment: the action runs once.
-16. `runNow` runs the action and leaves `nextRunAt`; an action that throws is refused with its message.
-17. `start` fires what is due at once, then on the interval; what it returns stops it.
-18. An unknown id in `set` and in `runNow`: `no timer {id}: the timers are …`.
-19. A one-shot turns itself off after it fired.
-20. `onChange`: the listener is called once after a `check` that fired something, and not when nothing did; what it returns removes it.
-
-#### Against the scope text
-
-The scope text of the brief asks for a due check on an interval, after a restart, and when a timer is added or changed. This document has the first two (§6.4.3: at the start, then every `lookMs`) and not the third: `register` and `set` write the next moment themselves, always ahead of now, so nothing can be due at a change. What the operator runs by hand is `runNow` (§6.4.6).
-
 ### 7.5 roles: the roles, the report protocol, delegation
 
-**Builder: roles. Step 3. Paths: `src/roles`, `test/roles`.**
+**Step 3. Paths: `src/roles`, `test/roles`.**
 
 #### Files
 
@@ -2973,53 +2800,9 @@ export function roleTimers(ctx: Ctx, roles: Roles, queue: Queue): TimerDefinitio
 #### What roles calls
 
 Foundation; jobs (`Queue`: `enqueue`, `get`, `openTodo`, `park`; `AcceptStep`, `TodoInput`); timers (`TimerDefinition`, `TimerSpec`).
-
-#### The tests roles must have (`test/roles`)
-
-1. No `roles.json`: no roles.
-2. A role that lacks a field, has a field nobody knows, an id twice, an id of the wrong shape, a `charter` that is not a plain path, a report path without `<job>`, a `manages` that names a missing role or itself, and a `scheduleDefault` of the wrong shape: each with `roles[i]`, the field and what to give.
-3. `get` of a role nobody knows: 404, `no role "{id}": the roles are {list or "none"}`; the same refusal for `createTask` of a role that is not in the file.
-4. The prompt of a task has the ten sections of §6.6.2 in their order, with the exact texts.
-5. A role without a charter: the line that says so, and `Whatever the task names.`
-6. A role with a previous report: the line names it; one without: no line.
-7. No standing instructions: no line; with the file: the line names it.
-8. A task whose text has `apply`, and one without: the two authority rules.
-9. A manager: the line of the grant; a role that manages nothing: no line.
-10. A delegated task: the line that names the manager and the parent.
-11. Memory: a role's first task has no previous report; after a done task whose report is there, the next names it; the report deleted, it is not named; a failed task is not memory.
-12. The caps: a task text too long, a whole prompt too long: two refusals with their numbers.
-13. A charter whose file is not there: `ConfigError` names it.
-14. `reportPath`: `<day>` is the local day of the queueing, `<job>` the id, `<role>` the role.
-15. The title of a task with none given: `<name> — <day>` for the default task; the first line cut at 80 characters for a text.
-16. `createTask` for a role without a default task and without a text: the refusal that says to give the task.
-17. The report protocol: a line `Needs the operator: X` opens one to-do with its title, its parent, its origin and its note; with a list marker and in bold; in any case.
-18. A line with nothing after the colon opens nothing; no such line, no to-do.
-19. The same title twice in one report opens one to-do.
-20. A section handler: a report with the heading calls it with the lines to the next heading; without the heading it is not called.
-21. A handler that throws `Refusal`: the report is refused with `section "{heading}": …` before its message, its status kept, and nothing was written; a refusal of a tool that the handler lets through refuses the report the same way, and the job stays `leased`.
-22. Two handlers for one heading: refused.
-23. Delegation: a manager may queue a task for a role it manages; the prompt of the task names the parent.
-24. Delegation refused: a role it does not manage (403, with what it manages); a parent the worker does not hold (409); a parent that is not leased; a parent with `cancelRequested`; `parent` without `as` (400).
-25. Without `parent` nothing is checked.
-26. The role timer: a role with a default task gets a task of origin `timer`; a role with a task queued, leased or parked is skipped; a role without a default task is skipped.
-27. A role's list over its cap (`rules` with 31 lines): refused when `roles.json` is read, with `roles[{i}].rules` and the numbers.
-28. The tools of a handler (§6.9): `createTask` queues a task of origin `report` with the prompt of a task; `park` parks it; a handler that refuses the report leaves nothing of what it queued.
-29. `roles.json` with `<run>` in a write path, and with a placeholder in a line of text: refused with the messages of §6.5.4; `<day>`, `<job>` and `<role>` in a line of text are refused too.
-30. A `writes` path that is `paths.instructions`: refused when `roles.json` is read (§6.5.4).
-
-#### Against the scope text
-
-The scope text of the brief and this document say different things in five places; this document holds.
-
-- *The builder refuses, or trims, a prompt over a size cap.* It refuses (§6.6.7). Nothing of a prompt is ever cut but a title.
-- *The operator grants roles to a manager role (a persisted, operator-only action).* The grant is the `manages` field of `roles.json`, changed by hand (§6.10, D23). There is no command, and nothing of it is persisted in the ledger.
-- *Every charter present.* A `charter` that is given must be there; `charter: null` is a role without one (§6.5.4).
-- *A bounded prompt with these sections and no others: charter path, task lines, what to read, what not to read, exact files to write, rules, exact commands, the report command.* All are there: the charter path is a where line, and the report command is the last of the exact commands. The prompt has three more, which no worker can do without: a title, an opening line, and `## How to report`, which says what the report command checks and which line becomes a to-do (§6.6.2).
-- *A manager's task lines are built from the roles it manages.* A manager's task lines are its own, like any role's. What the roles it manages add is one where line, which names the grant and the command to delegate with (§6.6.3, line 7).
-
 ### 7.6 pipeline: the run pipeline
 
-**Builder: pipeline. Step 4. Paths: `src/pipeline`, `test/pipeline`.**
+**Step 4. Paths: `src/pipeline`, `test/pipeline`.**
 
 #### Files
 
@@ -3302,67 +3085,9 @@ export function routineTimer(ctx: Ctx): TimerDefinition;
 #### What pipeline calls
 
 Foundation; jobs (`Queue`); timers (`TimerDefinition`); roles (`createRoles`, `buildTickPrompt`).
-
-#### The tests pipeline must have (`test/pipeline`)
-
-1. `pipeline.json` wrong: no pipelines, an id twice, a stage name twice, a field of another kind, a `limitMinutes` out of range: the messages name the pipeline and the stage. A `job` stage without `role`, with no line in `task`, with no path in `writes`, and a `step` without `limitMinutes`: `{where}: {field} is needed`. A `job` stage without `authority` is `propose`, and one without `reads`, `notReads`, `commands` or `rules` has them empty.
-2. An `external` step before any `operator` stage: refused with the message of §6.3.11 when the steps are given, and accepted without them; after one: accepted.
-3. `startRun`: the run is `queued`, with a `pending` row for each stage; the event is `run.queued`.
-4. A second run while one is `running`: it is `queued` and not refused.
-5. An unknown pipeline, and a `job` stage with a role that is not: the two refusals.
-6. The engine claims one run at a time, the oldest first.
-7. A run of two `job` stages: two ticks with the run, the stage, origin `pipeline`, and prompts that name the run; the ticks are done by a fake worker; the run is `done`.
-8. A tick that fails for good: the stage fails with `job {id} failed: …`, the run fails, and the stages after it are `skipped`.
-9. A stage whose tick is already `done` (a retried run) puts no new tick in the queue.
-10. A stage whose tick is `leased` by a worker from before waits for it.
-11. A restart: a run `running` with an owner that is dead is taken up, its `running` stage is `pending` with `interrupted`, the event is `run.resumed`, and the run goes on to `done`.
-12. An owner alive and beating: the run is left alone.
-13. A heartbeat older than `staleMs` with a live pid: the run is taken up, at the start of the engine and at the next look of an engine that is up and follows nothing.
-14. A step that exceeds its limit: the stage fails with the message of §6.3.6, and `activeMs` is written.
-15. A `job` stage that waits for its tick for hours, longer than any limit of a step (the clock is advanced), is not failed, and `waitedMs` is written.
-16. A step that throws: the stage fails with the step's message.
-17. A step that is not registered: the stage fails with the list.
-18. An `operator` stage: a to-do is opened once, the stage is `waiting`, the run is `waiting`, and the engine starts the next queued run.
-19. `continueRun`: the to-do is `done`, the stage is `done`, the run is `queued` and then goes on.
-20. A to-do marked done by hand: the run continues within a look.
-21. `rejectRun`: the stage is `rejected`, the rest `skipped`, the run `rejected`; a to-do cancelled by hand leads there too.
-22. A retried run passes a gate it passed: the same to-do, none opened twice.
-23. `cancelRun` on a running step: the row is written by the canceller at once, the step is halted within a look, and its child is stopped by its handle.
-24. `cancelRun` on a waiting run and on a queued run; on a done run: refused.
-25. `retryRun`: the failed stage and the skipped ones are `pending`, the run is `queued`, and a `job` stage gets a new tick; on a run that is not `failed`: refused.
-26. A cancel from another process during a step: the engine halts it within a look and writes nothing more to the stage.
-27. `Engine.stop()`: the step is halted, its child is stopped, and the run stays `running` with its owner; a new engine takes it up.
-28. The heartbeat is written whenever the last is `heartbeatMs` old.
-29. The log keeps the last 400 lines and has every line when the stage ends.
-30. Hooks are called in the order of registration, on the four moments; one that throws writes `hook.failed` and changes nothing. A run cancelled by `cancelRun` from another context is hooked at the next look; the events written before `engine.start()` are not hooked.
-31. `runCommand`: a child is started with `windowsHide: true` and no shell (seen through the options a fake spawn was given), its lines go to the log, and a halt stops it by its handle.
-32. The routine timer: a run is queued; with a run queued or running, it is skipped.
-33. A stage's `reads` with 41 lines: refused when `pipeline.json` is read, with `pipelines[{i}].stages[{j}].reads` and the numbers.
-34. A run queued, then its pipeline refused with the steps (a step registered as `external` after the queueing): the engine fails it at its claim with the message of §6.3.11, every stage `skipped`, the event `run.failed`, and goes on to the next queued run. The same run cancelled before the look: the engine writes nothing and no event.
-35. A tick cancelled by hand while its stage waits: the stage fails with `job {id} was cancelled: cancel the run to stop it`, the run fails, the stages after it are `skipped`; `retryRun` makes a new tick.
-36. S2 of a stage that failed before: `attempts` is 2, `error` and `endedAt` are null, `startedAt` is the new start. `runView` gives `ms` from `startedAt` while the stage runs, and from `endedAt` after.
-37. S7's event is `run.stage.done` with `continued by the operator`; S10, S11 and S12 write no event of their own.
-38. A pipeline with `<run>` in a `task` line: refused with the message of §6.5.4; in `reads`: filled with the run's id in the prompt. A `writes` path that is `paths.instructions`: refused.
-39. `Engine.onChange` is called once after a stage changed, and not for a refused call; a heartbeat and a line of the log do not call it; what it returns removes it.
-40. Hooks of two owners are called in the order of registration; one that throws writes `hook {owner}.{name}: {message}`.
-41. More than 500 events written while the engine did not look: every one is hooked, in the order of the log.
-
-#### Against the scope text
-
-The scope text of the brief and this document say different things in eight places; this document holds.
-
-- *Each stage has its own time limit.* Only a stage of kind `step` has one, `limitMinutes` (§6.3.6). A `job` stage has none (D8), and an `operator` stage none.
-- *Hooks (before, after, on failure).* There are four, and all are called after the transition, from the event log (§6.3.12): `runStarted`, `stageStarted`, `stageEnded`, `runEnded`. No hook runs before a stage, because a hook never changes what happens to a run; a stage's failure is an end like another (`stageEnded`).
-- *Stage code is injected: stages are functions a company registers.* A stage is `job`, `step` or `operator` (§6.3.2). Only a `step` runs code that was registered (§6.3.11).
-- *Liveness is visible: the run's state says what it waits for and since when.* `runs.waitingFor`, and the `jobId` and `startedAt` of its stage, say it (§6.3.5).
-- *Each stage has its own time limit, a log tail, a heartbeat.* The log tail is the stage's (`stages.log`, §6.3.7). The heartbeat is the run's: the process that follows the run writes it on the run's row, while a step runs and while a stage waits for a tick (§6.3.5).
-- *An owner (which worker or chat holds it).* The owner of a run is the pid of the process that follows it. No worker and no chat holds a run: a worker holds a job, the tick of one of its stages (§6.3.5).
-- *An event for every transition.* Every transition of a run writes one. Of a stage, S1, S10, S11 and S12 write none of their own: the event of the run says it (§6.3.4).
-- *A run resumes after a restart from the first stage that is not done.* From the first that is not settled, `done` or `skipped`: a gate the run passed stays passed (§6.3.5).
-
 ### 7.7 transports: the transports, the worker loop, the automation prompt
 
-**Builder: transports. Step 4. Paths: `src/transports`, `test/transports`.**
+**Step 4. Paths: `src/transports`, `test/transports`.**
 
 #### Files
 
@@ -3524,53 +3249,9 @@ export function automationPrompt(ctx: Ctx, worker?: string): string;
 #### What transports calls
 
 Foundation; jobs (`Queue`). No transport is called by the pipeline: it watches the queue.
-
-#### The tests transports must have (`test/transports`)
-
-1. `bridge`: `start` resolves, `state` has no child and no exit, `stop` resolves.
-2. The registry: three definitions, `get`, `ids`; an id twice and an id of the wrong shape are refused.
-3. `transports.json` wrong: no `transports`, a `command` that is empty, an unknown field, a `concurrency` out of range, a `.cmd` program, an unknown `{word}`: the messages name the transport and the field.
-4. No `transports.json`: no headless transport.
-5. A ready job is leased within a look as a worker named by the transport; the prompt file holds the whole prompt; the child was started in `cwd` with `env`, and with `windowsHide: true` and no shell (seen through the fake spawner's arguments).
-6. The child writes the report and exits 0 without reporting: the transport reports for it, and the job is `done`.
-7. The child reports for itself (the fake calls `queue.complete`): the transport leaves the job alone.
-8. The child exits with another code: the attempt is failed with the code and the last lines in the message; the attempt's outcome is `failed`.
-9. The child runs until 10 s before the lease ends: it is stopped by its handle, and the attempt is failed with the message about the lease.
-10. `concurrency: 2`: two children at once, the third when one is gone.
-11. A tick and a task ready: through the transport they alternate.
-12. `stop()`: every child is stopped by its handle, every attempt is failed with `the server stopped during the job`, and the promise resolves when none is left.
-13. A leftover: a job leased under the transport's id with no child is failed at the start with `the server stopped during the job`.
-14. A job cancelled while its child runs: the child is stopped within a look, and the job ends `cancelled`.
-15. The placeholders: `{node}`, `{root}`, `{promptFile}`, `{prompt}` and `{job}` are filled in the arguments.
-16. `state()`: `running` while a child runs; `lastExit` after; `lastError` after a failure.
-17. The worker loop, stop by the operator: `worker stop --as ann`, then `step({ as: "ann" })` says `stopped-by-operator` once, and the next call works again.
-18. `worker stop` with no name stops every known worker and names them.
-19. The sitting limit by jobs: with `maxJobs: 2`, the third call says `sitting-limit`; the call after it takes a new job.
-20. The sitting limit by minutes: with `maxMinutes: 30`, a call 30 min later says `sitting-limit`.
-21. `queue-empty` when nothing is ready; a to-do is never handed out.
-22. A worker that holds a job gets the same job again, with no new lease and no new attempt.
-23. A worker that holds a job whose lease ran out is not handed it back.
-24. `as` empty: refused.
-25. `--role` keeps to that role.
-26. `automationPrompt`: no file gives the text of §6.14; a file gives its text; `{{worker}}`, `{{company}}`, `{{root}}`, `{{workerCommand}}` and `{{cli}}` are filled; `--as` names the worker; an unknown `{{word}}` is refused.
-27. The sections: `transportSettings` refuses an unknown transport at a `changeSettings`, and `readSettings` gives a stored id that is not registered any more as it is; `WORKER_SETTINGS` has its three fields with their ranges.
-28. `visit` writes `workers.lastVisitAt` and opens no sitting; `as` empty is refused.
-29. A transport whose deps have no `spawn` starts its children with node:child_process `spawn`: seen with the fake worker program, which writes the report and makes the job `done`.
-30. The `env` of the deps reaches the child under the `env` of the transport.
-
-#### Against the scope text
-
-The scope text of the brief and this document say different things in four places; this document holds. A fifth sentence of it says where the fake command of its tests is.
-
-- *The worker loop tells a session when to stop: nothing left, lease lost, shutdown requested.* The reasons are three, and named (§6.13): `queue-empty`, `sitting-limit` and `stopped-by-operator`. A lease that ran out is not one: the loop simply does not hand that job out again (§6.13, step 3), and the session's next call hands another job or says `queue-empty`. A shutdown of the server is not one either: every command works on the ledger with or without the server (D1), so a session goes on working.
-- *A headless command line with output caps, its last JSON line read as the report.* The report is a file, checked by `complete` before anything is accepted (§6.2.8). What the child writes is kept, its last 20 lines, for the message of a failure (§6.12); nothing is read from it as a report.
-- *'tick next --as <name>': the strings come from company config through the roles area.* They come from company config, and foundation fills them (`fillCommand`, §6.5.3). The prompt builder of roles alone puts them in a prompt (§6.6); transports asks for none.
-- *'automation print': the text of the automation prompt, assembled from company config.* It is not assembled. It is the text of `automation.md` of the company, with five placeholders filled, or the text of the kernel when the file is not there (§6.14).
-- *Test the headless transport with a fake command.* It is the shared fake worker program (§7.1).
-
 ### 7.8 health: health and doctor
 
-**Builder: health. Step 4. Paths: `src/health`, `test/health`.**
+**Step 4. Paths: `src/health`, `test/health`.**
 
 #### Files
 
@@ -3692,39 +3373,9 @@ export function createHealthSweep(ctx: Ctx, queue: Queue, options: { idleMinutes
 #### What health calls
 
 Foundation; the tables of §6.1 through `query`; jobs for the type `Job` and the `Queue` of the sweep. Nothing of pipeline, of transports or of usage, which are of its own step: what it needs of them comes in `HealthInput`.
-
-#### The tests health must have (`test/health`)
-
-1. An empty company and an empty queue: `status` is `ok` and there are no findings.
-2. A ready job that waited half of `idleMinutes`: `worker.overdue`, a warning, with the minutes in its message.
-3. A ready job that waited `idleMinutes` with no visit since: `worker.absent`, a problem, with the command to run in its fix.
-4. The same with a visit after the job became ready: no `worker.absent`.
-5. The sweep opens the to-do, with its title, its note, its parent and its `onceKey`; a second sweep opens nothing.
-6. A leased job whose lease ran out a minute ago: `job.stuck`.
-7. A run `running` with a dead owner and nothing followed here: `run.ownerless`; a live owner: nothing; a heartbeat older than `staleMs` with a live pid: `run.ownerless`; a run in `following`: nothing.
-8. A run `waiting`: `run.waiting`, an information, with the stage.
-9. A task `failed`: `job.failed`; the newest run `failed`: `run.failed`.
-10. A timer with a `lastError`: `timer.error`.
-11. A transport id that is registered nowhere: `transport.unknown`, with the registered ones in its message; `transportId` null: nothing.
-12. A transport whose last child exited with another code: `transport.failed`.
-13. A `company.json` that is wrong, a `pipeline.json` that is wrong (through a `ConfigReader`): `config.invalid`, with the file's message.
-14. A role without a validator: `role.no-validator`.
-15. Three open to-dos: `todo.open` with the count and the oldest.
-16. The order: the problems, the warnings, the informations; a code at most once, naming the oldest.
-17. A finding of a module's check comes last, with the severity of the check.
-18. `serverFinding`: nothing answered, `server.absent`; this company answered, nothing; another company, and another program, `server.foreign`.
-19. `status` is `problem` with a problem and a warning, `warning` with a warning alone, `ok` with an information alone.
-20. `HEALTH_CODES` has the seventeen codes of §6.20, in its order.
-21. An attempt that ended `lease-expired` in the last hour: `job.lease-lost`; one older: nothing.
-22. The sweep ends a lease that ran out first: after `sweep()` the job is back in the queue with its backoff and its attempt is `lease-expired`, before any to-do is looked for.
-
-#### Against the scope text
-
-The scope text of the brief and this document agree on what health is. One sentence of it needs its exact meaning here: *sources register themselves through an interface, so this area imports nothing from the other areas of its step*. The interface is `HealthInput` with its `ConfigReader` (§6.20). The composition root gives the readers of `pipeline.json` and of `transports.json`, the id of the transport in force with the ids registered, and `staleMs` with `alive` of the engine. Health imports foundation and jobs only.
-
 ### 7.9 usage: the usage per job
 
-**Builder: usage. Step 4. Paths: `src/usage`, `test/usage`.**
+**Step 4. Paths: `src/usage`, `test/usage`.**
 
 #### Files
 
@@ -3807,30 +3458,9 @@ export function usageSummary(ctx: Ctx, filter?: UsageFilter & { days?: number })
 #### What usage calls
 
 Foundation only. It reads `job_attempts` and `jobs`; it writes nothing. The queue writes the rows (§6.11).
-
-#### The tests usage must have (`test/usage`)
-
-1. An empty ledger: no rows; a summary of zeros.
-2. One attempt that ended well: one row with the job's kind, role, worker and `promptChars`, and its `wallMs`.
-3. Three attempts of one job: three rows, in the order of the attempts, with their outcomes.
-4. An attempt that runs: `endedAt` and `wallMs` null, `outcome` `running`.
-5. A to-do has no rows.
-6. `since` keeps the attempts that ended after the moment.
-7. `role`, `worker`, `kind` and `jobId` keep their own.
-8. The sums: `attempts`, `promptChars` counted once an attempt, `wallMs` of the attempts that ended, and `byOutcome`.
-9. `byRole`, `byWorker` and `byDay` group the same; a day is the local day of `startedAt`.
-10. `days: 1` sums one day.
-
-#### Against the scope text
-
-The scope text of the brief and this document say different things in two places; this document holds.
-
-- *Written through the hook the queue calls.* There is no hook. The queue writes `job_attempts` itself (§6.11, D40); this area reads it and writes nothing. So a usage write can never be in the way of a job: there is none.
-- *Queries by job, by role and by day.* They are there: `jobId` in `UsageFilter`, `--job {id}` on the command line and `job={id}` on `/api/usage` (§6.18, §6.16).
-
 ### 7.10 http: the loopback server
 
-**Builder: http. Step 5. Paths: `src/http`, `test/http`.**
+**Step 5. Paths: `src/http`, `test/http`.**
 
 #### Files
 
@@ -4048,55 +3678,16 @@ export function createHttp(ctx: Ctx, options: HttpOptions): Promise<HttpHandle>;
 #### What http calls
 
 Every earlier area: foundation; jobs; timers; roles (`roleViews`); pipeline (`runViews`, the ledger functions of the runs); transports (the types, the worker views, `createWorkerSteps` for the visit that `POST /api/jobs/next` and `POST /api/jobs/{id}/lease` note); health (`assessHealth` is not called here: `views.health` gives the document); usage (`usageSummary`). A change made through the server ends with `actions.wake()`.
-
-#### The tests http must have (`test/http`)
-
-1. The server listens on `127.0.0.1` only: its address is `127.0.0.1`, the handle's `url` begins with `http://127.0.0.1:`, and a connection to `::1` on the same port does not reach it.
-2. `Host` of another name: 403; `127.0.0.1:{port}` and `localhost:{port}` are answered.
-3. A POST without the token, and with a wrong one: 403; with the right one in a header the company named: 200.
-4. `GET /api/jobs/next` is not a route: 404, and no job is leased.
-5. PUT and DELETE: 405.
-6. A body over `limits.bodyBytes`: 413; text that is not JSON, and JSON that is not an object: 400.
-7. An unknown route: 404 with `{ ok: false, error }`.
-8. A `Refusal` gives its status; a `ConfigError` gives 400; another error gives 500 and is written to stderr.
-9. Every answer has `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`; the page, its files and the media also the content security policy of §6.17; no answer has `Access-Control-Allow-Origin`.
-10. `/media/`: a file under `company/reports` with the right type; `..` in the path and `%2e%2e` encoded: 403; a missing file: 404; an extension that is not served: 404; one range: 206 with `Content-Range`; a range past the end: 416.
-11. `GET /` is 200 and holds the token and the name of the header in its two meta tags; `GET /shell.js` is 200; a file that is not there is 404.
-12. The stream: `hello` at once; one `change` after `handle.changed()` (what a listener of an area calls, §6.17); one after a write by another context on the same ledger; none in two looks when nothing changed; a `: ping` after `pingMs`; `close()` ends every stream and `pages()` is 0.
-13. Every route of the table: its status and the shape of its answer, with a job, a run, a timer, a role and a setting in the ledger.
-14. A route's refusal: `POST /api/runs/{id}/continue` on a run that is not waiting gives 409 with the message.
-15. A module route: its GET works without the token; its POST needs it; its `Refusal` gives its status; a path that is not under `/api/` is refused at `createHttp`.
-16. `POST /api/stop` answers `{ ok: true }`, then calls `actions.stop`.
-17. A successful POST calls `actions.wake()` once; a refused one does not.
-18. The state document has every kernel key; a slice's key is there with what it read; the cards are there in the order of `order` with their HTML, and every card was given the sections of `HttpOptions.settingsSections`.
-19. A card whose id is twice, and a slice whose id is a kernel key or twice: refused at `createHttp`, with a message that names it.
-20. The board's order of §6.19.
-21. A card that throws: the answer is 500 and the message is on stderr.
-22. A token given in the options is the one the page and the handle have.
-23. Port 0: the handle says the port that was taken.
-24. `POST /api/jobs/next` notes the visit of `as`, and so does `POST /api/jobs/{id}/lease` (§6.13).
-25. `GET /api/drawer/job/{an id nobody knows}` is 404 with `no job {id}`; `GET /api/drawer/{a kind no card has}/{id}` is 404 with `no drawer of the kind "{kind}"`.
-26. `POST /api/jobs/{id}/done` on a task with a body without `ok`: 400 with the message of §6.16.
-27. A second `createHttp` on the port of a first that listens: rejected with `port {n} is taken`, and the first still answers.
-
-#### Against the scope text
-
-The scope text of the brief and this document say different things in three places; this document holds.
-
-- *A token on every POST (compared in constant time; where the token comes from is company config).* The server makes the token at every start. Company config names only the header that carries it (`tokenHeader`: §6.17, D59).
-- *Every error with one JSON object that carries a code.* The object is `{ ok: false, error }`, with the HTTP status of the refusal (§6.16). The status is what a program reads; there is no field `code`.
-- *Routes, thin for now where the modules area fills them in next.* The kernel's routes are whole from this area on: `ROUTES` and one handler a row are written here (§6.16). The modules area adds cards and the routes of the modules; it fills nothing in (§7.12).
-
 ### 7.11 cli: the command line
 
-**Builder: cli. Step 5. Paths: `src/cli`, `test/cli`.**
+**Step 5. Paths: `src/cli`, `test/cli`.**
 
 #### Files
 
 | File | What it holds |
 |---|---|
 | `src/cli/main.ts` | The entry: the shebang, and `runCli(process.argv.slice(2), deps, io)`, whose code it gives to `process.exitCode`. It never calls `process.exit`: a process ends by itself |
-| `src/cli/wiring.ts` | One line, already written, that re-exports `deps` from `src/app/wiring.ts`. Changed by nobody (below) |
+| `src/cli/wiring.ts` | One line that re-exports `deps` from `src/app/wiring.ts` |
 | `src/cli/types.ts` | The declarations below |
 | `src/cli/commands.ts` | `COMMANDS`, `help`, `version` |
 | `src/cli/run.ts` | `runCli`: the dispatch, the context, the error line |
@@ -4184,7 +3775,7 @@ export const COMMANDS: CommandDef[];
 export function runCli(argv: string[], deps: CliDeps | null, io?: CliIo): Promise<number>;
 ```
 
-**The wiring** is two files, and the builder of cli changes neither. `src/app/wiring.ts` holds `deps`, and holds `export const deps: CliDeps = {};` until app is built (§7.13). `src/cli/wiring.ts` is `export { deps } from "../app/wiring.ts";`. With that `deps`, `serve`, `start` and `stop` print `not wired yet: the composition root is not built` as the error line; `status` and `doctor` work without the probe. `runCli` resolves the root once, as §6.18 says, to an absolute path. It refuses a folder that is not a company with the message of §6.18, as only `init` works in one. For every command but `init` it then opens one context, `openCtx(root)`, with the clock of the machine, and closes it with `closeCtx` before it returns, so that the process ends by itself; `init` opens none. It gives the root to each of the five when it calls it: `deps.serve(root, options)`, `deps.launcher.start(root, { quiet })`, `deps.launcher.stop(root)`, `deps.launcher.probe(root)` and `deps.extensions(root)`. Each of the five is awaited. A rejection of one is the error line of the command, with the message of the error; for `doctor` alone, a rejection with the code `ledger.locked` is the finding of §6.20, as it is when the command's own `openCtx` throws it.
+**The wiring** is two files. `src/app/wiring.ts` holds `deps` (§7.13); `src/cli/wiring.ts` is `export { deps } from "../app/wiring.ts";` and nothing else. `runCli` resolves the root once, as §6.18 says, to an absolute path. It refuses a folder that is not a company with the message of §6.18, as only `init` works in one. For every command but `init` it then opens one context, `openCtx(root)`, with the clock of the machine, and closes it with `closeCtx` before it returns, so that the process ends by itself; `init` opens none. It gives the root to each of the five when it calls it: `deps.serve(root, options)`, `deps.launcher.start(root, { quiet })`, `deps.launcher.stop(root)`, `deps.launcher.probe(root)` and `deps.extensions(root)`. Each of the five is awaited. A rejection of one is the error line of the command, with the message of the error; for `doctor` alone, a rejection with the code `ledger.locked` is the finding of §6.20, as it is when the command's own `openCtx` throws it.
 
 **`serve` while it runs.** `runCli` awaits `deps.serve(root, options)`. When it resolves, the line is printed with what it resolved to. Then `runCli` awaits `done`, and returns 0 when it resolves. So the process stays as long as the server and ends when the server has stopped, by itself: `main.ts` gives the code to `process.exitCode`, and never calls `process.exit`, which would cut a stop short.
 
@@ -4195,51 +3786,9 @@ The doctor's config files: `pipeline.json` and `transports.json` are read throug
 #### What cli calls
 
 Every earlier area, each command through the function of its row of §6.16: foundation, jobs, timers, roles, pipeline, transports, health, usage. Never http: the commands write the ledger, as §6.18 says.
-
-#### The tests cli must have (`test/cli`)
-
-1. Every command prints exactly one line, a JSON object with `ok`, and exits 0: one test over `COMMANDS`.
-2. An error prints the error line with the command's name, and exits 1; stdout has nothing else.
-3. An unknown command and a missing argument: the two messages of §6.18.
-4. `--root` and `FOREMAN_ROOT`; a folder that is not a company: the message that names `init`.
-5. `tick next --as ann` leases a job and prints it with its prompt; a second call gives `none`; without `--as`: the refusal.
-6. `tick done --ok` on a report that is not accepted exits 1 with the refusal; after the fix exits 0.
-7. `tick done --fail` puts the job back with a backoff.
-8. `worker`, `worker stop` and `automation print`: §6.13 and §6.14, each with its line.
-9. `job list`, `job show`, `job cancel`, `job park`, `job retry`, `job done`: each with its line and its refusal.
-10. `task add` with a title, with `--parent --as`, and refused for a role it does not manage.
-11. `todo add`, `role list`, `role show`.
-12. `timer list`, `timer show`, `timer set`, `timer on`, `timer off`, `timer fire`.
-13. `run start` on a company with no server: the line says `queued`.
-14. `run list`, `run show`, `run cancel`, `run continue`, `run reject`, `run retry`.
-15. `settings` lists the three kernel sections in the order of §6.23, `transport`, `queue`, `worker`, and then those of a fake `extensions`; `settings set queue '{"attempts":4}'` changes it; `settings set transport '{"id":"nope"}'` is refused with nothing written; an unknown section is refused with the message of §6.23.
-16. `usage` and `events`.
-17. `status` with no server: `running` is false and the counts are right.
-18. `doctor`: with `server.port` a port the test closed a moment before, `server.absent` is among the findings; with `server.port` 0 and no `server.json`, no finding of the server; exit 1 with a problem, 0 with a warning alone.
-19. `serve`, `start` and `stop` with no wiring: the error line; with a fake `deps`: each prints what its result says and exits with its `ok`.
-20. `init` in an empty folder writes the skeleton; a second `init` keeps every file and names them; `doctor` on the result, with `server.port` set to 0 in its `company.json` (§2.4), finds no problem.
-21. `help` names every command of `COMMANDS`; `version`.
-22. A command that runs as a child process (`process.execPath` and `main.ts`): one line on stdout, and the process ends.
-23. `doctor` on a ledger whose write lock is held: the line is the `ledger.locked` finding and the exit code is 1; on a file that is not a database: the error line.
-24. A fake `serve` whose `done` resolves later: the line is printed when `serve` resolves, and `runCli` returns 0 only when `done` does.
-25. `tick next --as ann` notes the visit of `ann`.
-26. With a fake `extensions` whose `transportIds` names a headless transport of the `transports.json` of the company: `settings set transport` with that id is accepted, and `doctor`, with that id in force, makes no `transport.unknown`.
-27. The root: each of the five is given the root `runCli` resolved, absolute, with `--root`, with `FOREMAN_ROOT` and with neither of them (a fake `deps` records what each was given). A fake `extensions` that resolves later is awaited: nothing is printed before it resolved. After a command has returned, its context is closed: the ledger of the root can be removed on Windows.
-28. A fake `extensions` that rejects: the error line of the command, and the exit code 1; when it rejects with `ledger.locked`, `doctor` prints the finding of §6.20.
-
-#### Against the scope text
-
-The scope text of the brief and this document say different things in five places; this document holds.
-
-- *Commands: tick next, tick done, tick fail; task add, list, show, retry, cancel, park, grant; timer list, timer run; run start, run cancel, run status; doctor; worker; automation print; help.* The commands are those of §6.18. Where a name differs: a failure is reported with `tick done {id} --fail`, and there is no `tick fail`. What acts on a job is `job list`, `job show`, `job retry`, `job cancel`, `job park` and `job done`: a tick and a to-do are acted on by the same commands as a task. There is no `task grant`: the grant is `manages` in `roles.json` (§6.10). A timer is run with `timer fire`; a run is shown by `run show`, and the server by `status`.
-- *Each command takes a --company folder.* The option is `--root {dir}` (§6.18).
-- *An error object with a code.* The error line is `{ ok: false, command, error }` with the exit code 1. The HTTP status of a refusal is its code for a program; there is no field `code`.
-- *The command strings printed for a worker are read from company config through the roles area.* They are read from company config and filled by foundation (`fillCommand`, §6.5.3). The command line never asks roles for them.
-- *The commands serve, start, stop and status call functions the app area builds in a later step: they exist as stubs now; wire them, and test that they too print one line while the stub answers `not built yet`.* The wiring is written already: `deps` in `src/app/wiring.ts`, and the one line of `src/cli/wiring.ts`. This area changes neither. With the empty `deps`, `serve`, `start` and `stop` print the error line `not wired yet: the composition root is not built`; `status` is no stub, it works, with `running: false` when nothing answers (§6.21).
-
 ### 7.12 modules: the module registry, the cards, the `html` tag
 
-**Builder: modules. Step 6. Paths: `src/modules`, `test/modules`.**
+**Step 6. Paths: `src/modules`, `test/modules`.**
 
 #### Files
 
@@ -4378,42 +3927,9 @@ The drawer card `job` shows the job whole: its prompt in a `<pre>` with **Copy p
 #### What modules calls
 
 Every earlier area, for its types and for what a card reads: foundation, jobs, timers, roles, pipeline, transports, health, usage, http. It never starts anything and writes only through what a card's attribute asks the page to POST.
-
-#### The tests modules must have (`test/modules`)
-
-1. `html` escapes `<`, `>`, `&`, `"` and `'` in a string; a number is written; `null` and `undefined` give nothing; an array joins.
-2. An `Html` value inside `html` is put as it is; `raw` makes one.
-3. `escapeHtml` of an object gives its JSON, escaped.
-4. `pathUrl`: `/api/state` passes; `javascript:…`, `//host/x`, `http://…`, a path with a quote and a path with a blank give `#`.
-5. The registry: a module with every list gives each item to its place: cards, routes, slices and health checks stay; a section, a timer, a step, a validator, a handler, a transport and hooks reach every `add` of the targets.
-6. An id twice, an id of the wrong shape, the id `kernel`: refused with the id in the message.
-7. A card id twice, a drawer kind twice, a slice id twice: refused.
-8. A card whose id is not of the right shape: refused.
-9. A health check whose code is one of `HEALTH_CODES`, and a settings section whose id is one of the kernel's: refused.
-10. A module that is refused changes nothing: the registry is as it was.
-11. `moduleApi()`: each function is that of foundation; `Refusal` and `ConfigError` are the classes.
-12. Every kernel module has an id and a title; their ids are the nine of §6.15; their orders rise as in the table.
-13. Every kernel main card renders on an empty company without throwing, and its HTML is a string.
-14. Every kernel main card renders on a full state (a job in every state, a run in every state, a timer, a worker, events) without throwing.
-15. A title with `<script>` in it comes out escaped from every kernel card.
-16. Every `href` and every `src` of every kernel card begins with `/` or is `#`.
-17. No kernel card has an inline `style=`, an `on…=` attribute or a `<script>` or `<style>` tag.
-18. The board's card has the four columns and the forms; a job's buttons carry the paths of §6.16; **Take** leases as the worker `page`; Park is on a task and on no tick.
-19. Each kernel drawer card loads its item and renders; an id nobody knows gives undefined.
-20. The roles card shows a role's schedule and what it manages; the timers card shows the spec in words.
-21. The settings card has a form for every section of its context (a section of the kernel and one of a module), with a field for every field of the section; a field of a list is one text.
-22. The drawer card `job` shows the whole prompt with a `data-copy-text` that holds it, and takes no lease.
-23. With the real server on an ephemeral port and a temporary company: `GET /api/state` has the nine cards of the kernel modules, and `GET /api/drawer/{kind}/{id}` for a job, a run, a role, a timer and an event answers with the `title` and the `html` of the card.
-
-#### Against the scope text
-
-The scope text of the brief and this document say different things in one place; this document holds.
-
-- *The board (ticks and tasks), roles, schedules, settings, health, usage, runs, events, each as a state slice plus the routes that act on it.* The kernel's keys of the state document are not slices: `buildState`, of the http area, makes them from `StateParts` (§6.19, §7.10). The kernel's routes are http's too (§6.16). What a kernel module adds here is its card, with its drawer card, and, for `usage`, the one slice. The slice and the routes of a company module are its own, as the scope text says.
-
 ### 7.13 app: the composition root, the launcher
 
-**Builder: app. Step 7. Paths: `src/app`, `test/app`.**
+**Step 7. Paths: `src/app`, `test/app`.**
 
 #### Files
 
@@ -4426,7 +3942,7 @@ The scope text of the brief and this document say different things in one place;
 | `src/app/server-file.ts` | `server.json` (§6.21): what a server writes of itself once it is up, what the launcher reads of it, and its removal |
 | `src/app/spawn.ts` | The `spawn` of the launcher: the server started detached and with no window, its output on the log |
 | `src/app/launcher.ts` | `launcherStart`, `launcherStop`, `launcherProbe` |
-| `src/app/wiring.ts` | The real `deps` of the command line, in place of the stub (below) |
+| `src/app/wiring.ts` | The `deps` of the command line: what `serve`, the launcher and `extensions` run on a company (below) |
 | `src/app/index.ts` | The exports |
 | `test/app/*.test.ts` | The tests, with the structure test |
 | `test/app/helpers/*.ts` | What the tests of the app share: the rig (a company in a temporary folder, its apps and its servers), the config files and the module files of its company, the fakes of the launcher, a process of the command line, and the reader of a source file that the structure tests use |
@@ -4549,7 +4065,7 @@ Every earlier area, because app is the one place that knows them all. What it do
 
 **The loader.** For each path of `company.modules`, in order: the file is resolved under the root (`inside`), imported with `import(pathToFileURL(file).href)`, and its default export is called with `moduleApi()`; what it returns is registered. A file that cannot be imported, a default export that is not a function, and a module that is refused stop `openApp` with `company/modules/{path}: {the message}`. A `.ts` file works outside `node_modules` only, which is where a company's folder is.
 
-**`startServe`.** It listens before anything is started, and a step that throws undoes what the steps before it started (D83).
+**`startServe`.** It refuses first when a server of this company answers already (§6.21); then it listens before anything is started, and a step that throws undoes what the steps before it started (D83).
 
 1. The transport in force (`transport.id` of the settings) from the registry; one that is not registered is refused: `the transport "{id}" is not registered; the registered ones are {list}`.
 2. `createHttp`: it listens now, so a port that is taken is found with nothing to undo. It is given the routes, the cards, the slices and the settings sections (the kernel's and the modules', for the settings card), the views of health, of the transport and of usage, and the actions `wake` and `stop`.
@@ -4564,7 +4080,7 @@ Every earlier area, because app is the one place that knows them all. What it do
 
 **The launcher** is §6.21. Its probe is `GET http://127.0.0.1:{port}/api/health` with 1.5 s, on the port a launcher command asks (§6.21); `launcherProbe` says which port it asked.
 
-**`src/index.ts`** is the public API. It is the integrator's file: written before any area is built, and changed by no builder. `NAME` and `VERSION` come from foundation, so the API is whole from the first step on:
+**`src/index.ts`** is the public API: one `export *` from the index of each area that has a folder under `src`, in the order of §3. `NAME` and `VERSION` are foundation's:
 
 ```ts
 // path: src/index.ts
@@ -4582,7 +4098,7 @@ export * from "./modules/index.ts";
 export * from "./app/index.ts";
 ```
 
-**`src/app/wiring.ts`** gives the command line what it needs, and it is the only file that changes for it. Each of its five functions takes the root of the company, as `runCli` resolved it (§7.11).
+**`src/app/wiring.ts`** gives the command line what it needs. Each of its five functions takes the root of the company, as `runCli` resolved it (§7.11).
 
 - `serve(root, options)` opens an app of the root and runs `startServe` on it: when that rejects, the app is closed and the error gets out, with nothing left running (above); otherwise it resolves with the `url`, the `port` and the pid of its handle, and a `done` that resolves when the server has stopped and the app is closed.
 - The launcher's three are `launcherStart`, `launcherStop` and `launcherProbe`, each on a `LaunchOptions` made for the root: `ctx` from `openCtx(root)`, closed when the call has ended; `entry`; and the rest left to the real ones. `quiet` goes to `launcherStart` alone.
@@ -4590,74 +4106,9 @@ export * from "./app/index.ts";
 - `extensions(root)` opens an app of the root (`openApp(root)`), reads it and closes it, so it is a promise and nothing stays open. It reads `settingsSections` from `app.settingsSections()`, what stands after the kernel's three; `healthChecks` from `app.modules.healthChecks`; `validatedRoles` from `app.validators.roles()`; `validators` from `app.validators`; `reportHandlers` from the modules the app registered, the `reportHandlers` of each in `app.modules.list()`, in their order; and `transportIds` from `app.transports.ids()`. With no company module it gives an `Extensions` whose sections, checks and validated roles are empty, whose `validators` knows no role and whose `reportHandlers` is empty, and whose `transportIds` is `transports.ids()` as ever: a headless transport of `transports.json` is registered for `doctor` and for `settings set` also then. It rejects as `openApp` does, and nothing stays open then either. Nothing runs in that app; what it writes is what `openApp` always writes, a timer of the routine or of a role that was not registered yet (§6.5.1).
 
 `src/cli/wiring.ts` re-exports it and is not touched (§7.11).
-
-#### The tests app must have (`test/app`)
-
-The composition:
-
-1. `openApp` on a company without modules: every part is there; the timers `routine` and `role:{id}` are registered and disabled.
-2. A company module in the company folder that registers a validator: the validator runs when a job of that role is reported.
-3. A module file that throws when imported, one whose default export is not a function, one that is refused: `openApp` stops with `company/modules/{path}: …`.
-4. A module path that leaves the root: refused.
-5. `transports.json` with a headless transport: it is in the registry after `bridge`.
-6. The queue's accept step is the report protocol: a report line opens a to-do through the app's queue.
-7. `startServe` on port 0: `GET /api/health` answers; `server.json` is there with the pid, the port and the token; `stop()` removes it; its port answers no more; the ledger closes; the temporary folder is removed on Windows.
-8. `startServe` with a transport that is not registered: refused with the message that lists them, before it listens: nothing is started (`engine.following()` is empty).
-9. With the headless transport in force, a job is taken and done by the child (the shared fake worker program, §7.1).
-10. A run started over HTTP goes on by itself: queued, running, waiting at the operator stage, and continued by `POST /api/runs/{id}/continue`.
-11. The settings of the page change the queue: `POST /api/settings/queue` with `leaseMinutes` changes the next lease.
-12. `close()` twice does no harm.
-13. A step that ends makes the stream send one `change`: `Engine.onChange` through `changed()`.
-14. `serve` as a child process (`process.execPath`, `src/cli/main.ts`, `serve --root {root} --port 0`): it prints one line with a port, `GET /api/health` answers, `POST /api/stop` with the token of `server.json` makes the process end with the code 0 by itself, and `server.json` is gone. On a port that is taken by a server of another root (a second company the test started a `serve` on): the same command prints the error line with `port {n} is taken`, ends with the code 1 by itself, and no `server.json` is written in the root it was given.
-15. A second `startServe`, by another `openApp` of the same root, on the port of the first: rejected with `port {n} is taken`; the first still answers; the second's engine follows nothing, and its `close()` does no harm; the `server.json` of the first is still there, so that the first can still be stopped by its token.
-16. A transport in force whose `start` throws (a module of the options adds it): `startServe` rejects with the error, and nothing is left running: its port answers no more, `server.json` is not there, `engine.following()` is empty, and `close()` works.
-
-The launcher:
-
-17. `start` when nothing runs: the server is spawned detached and hidden (seen through the fake `spawn`), the log line is written, the page is opened, and the line has `address` and `pid`.
-18. `start --quiet`, with nothing running and with this company's server running: the page is not opened in either.
-19. `start` when this company's server runs: `alreadyRunning`, nothing is spawned, and the page is opened as after a start: the fake `open` was asked once, with the `address` of the line, and `opened` is true.
-20. `start` when another company's server answers: the error line that names the port, and nothing is opened.
-21. `start` when the server never answers: the error with `tail`, after `waitMs`, and nothing is opened.
-22. `stop` when nothing runs: `running: false`; with a stale `server.json`: the file is removed and said.
-23. `stop` when the server answers: `POST /api/stop` with the token of `server.json`, and the runs that were active are in the line.
-24. `stop` when the graceful way fails: the pid is killed (the fake records it).
-25. `stop` when another company's server answers: nothing is stopped.
-26. `launcherProbe` gives the port it asked and the JSON that answered, `null` for the answer when nothing did; with `server.port` 0 and no `server.json`, the port is `null` and nothing is asked.
-27. A real start, a hard stop and a restart, with the real `spawn` and the real server on a free port: a fixture company with a company module whose step waits until a named file is there; a run is started and is at that step; the server is killed by its pid, the one `GET /api/health` answered (`app.pid`); `launcherStart` again; the run is taken up (the event `run.resumed`) and, the file written, ends `done`.
-28. `start` with an opener that cannot be started (a fake that throws): the line is the one of a start whose page was opened, with `opened` true, and nothing is said of the opener.
-
-The wiring (`src/app/wiring.ts`, through `deps`):
-
-29. `extensions(root)` on a company with a module: the sections, the health checks, the validators and the report handlers that the module registered, and the roles of those validators. On a company with a `transports.json` and no module: the three lists are empty, `validators` knows no role, `reportHandlers` is empty, and the ids are `bridge` and those of the file. After each call nothing is open: the ledger of the root can be removed on Windows, and a second call works.
-30. `serve`, `launcher.start`, `launcher.stop` and `launcher.probe` act on the root they are given: with a second company beside the first, nothing of the first is read, written, started or stopped. `launcher.probe` of a root with `server.port` 0 and no `server.json` gives `port: null` and asks nothing.
-31. `extensions(root)` on a company whose module throws when imported: it rejects with `company/modules/{path}: …`, and nothing stays open.
-
-The structure (`test/app/structure.test.ts`), each rule a test:
-
-32. No file under `src` outside `src/app` imports `src/modules`; nothing outside `src/app` imports `src/app`, the one line of `src/cli/wiring.ts` aside.
-33. A file of one area imports another area only through its `index.ts`, the one line of `src/cli/wiring.ts` aside.
-34. An area imports only areas of an earlier step (the table of §4), the one line of `src/cli/wiring.ts` aside.
-35. No file under `src` has more than 400 lines.
-36. Every export of every area's `index.ts` is an export of `src/index.ts`, and nothing else is.
-37. Under `src`, `Date.now(` is in foundation's `systemClock` only; `shell: true`, `execSync`, `execFileSync` and `spawnSync` are nowhere; and no file names a program of the platform's shell: a file name that ends in `.cmd` or `.bat`, as an argument of a spawn or the value of a config may be. The two endings alone, as the message that refuses them has them (§6.5.6), are not a name: the test looks for a word before the dot.
-38. No relative import under `src` and `test` ends in `.js`.
-39. Every path the Files tables of section 7 name is there, and every file under `src` is in the folder of one area of §3, or is `src/index.ts`. A path with a wildcard that matches nothing is not a failure: the areas of a later step write their tests there. A path without a wildcard must be there.
-40. `tsconfig.json` has `erasableSyntaxOnly: true` in its `compilerOptions` (§2.1, D37): the typecheck itself refuses an enum, a namespace and a parameter property.
-
-#### Against the scope text
-
-The scope text of the brief and this document say different things in five places; this document holds.
-
-- *`createApp(companyDir, options)`.* It is `openApp(root, options)`.
-- *Tests with a fixture company under `test/app`.* The fixture is made by `makeWorld` and its `files` (§7.1), in a temporary folder: nothing but the tests is committed under `test/app`.
-- *Start and stop of a real detached process, and a restart that resumes what was open.* Tests 14 and 27, with the real `spawn` and the real server. The other tests of the launcher use the fake.
-- *Start (a detached server process and a pid file); stop (by the pid file, gracefully, never by a process name).* The file is `server.json`: the pid, the port, the token, when the server started, the root and the version. `stop` asks the server over HTTP and stops only a pid the server named over HTTP, never one read from the file alone; a stale file is removed and said (§6.21).
-- *The CLI commands serve, start, stop and status from the earlier step call these: replace their stubs here.* The stub is `deps` of `src/app/wiring.ts`: this area writes the real one there. `src/cli/main.ts` and the one line of `src/cli/wiring.ts` are not touched (§7.11).
-
 ### 7.14 example: the example company
 
-**Builder: example. Step 8. Paths: `examples`, `test/e2e`.**
+**Step 8. Paths: `examples`, `test/e2e`.**
 
 This area has no declarations and no exports: it is a company, not code of the kernel.
 
@@ -4668,34 +4119,9 @@ The layout is §6.22. Each config file is valid as §6.5 says; the two charters 
 #### What the example calls
 
 The package's types, with `import type` from `@danikeyev/foreman`, in `company/modules/desk.ts`. Nothing at runtime: the fake worker is plain Node.
-
-#### The tests the example must have (`test/e2e`)
-
-Each test copies `examples/research-desk` to a temporary folder, without `company/state`, sets `server.port` to 0 in the copy (§2.4), and runs it there.
-
-1. The example loads: `openApp` and `startServe`, and `doctor` finds no problem.
-2. The whole pass with the bridge: `run start` of `brief`; the fake worker, a session started with `--entry` (§6.22), takes the tick of `draft` and reports, then the tick of `review`; the run is `waiting` at `release` with a to-do; `run continue`; the run is `done`. Both files are where the prompts said.
-3. The validators: a report without `## Findings` is refused with a message that names it; a verdict that is not JSON is refused.
-4. The report handler: lines under `## Follow-ups` in the researcher's report become parked tasks of the researcher.
-5. The pass with the headless transport `fake-cli` in force: the run reaches `waiting` with no hand.
-6. Through the command line as a child process (`process.execPath` and `src/cli/main.ts`): `task add`, `tick next --as ann`, the fake worker's report, `tick done --ok`, `job show` says `done`.
-7. The page: `GET /` is 200; `GET /api/state` has the cards of the nine kernel modules and of the example; `GET /media/researcher/{report}` gives the report's text.
-8. `timer on role:researcher`: at the moment, a task of the researcher is queued; a second moment with the first task still queued queues nothing.
-9. A report with `Needs the operator: …` puts a to-do in **For you**.
-10. `usage` after the pass: two jobs, and the attempts with their time.
-11. A restart in the middle of the pass: the server is stopped hard while the run is at `review`, and started again; the run goes on to `waiting` at `release`, and to `done`.
-
-#### Against the scope text
-
-The scope text of the brief and this document say different things in three places; this document holds.
-
-- *Every config file carries a comment on every field.* The documentation is in the `README.md` of the example, file by file and field by field: JSON has no comments, and the loaders stay strict (§6.5.2).
-- *A fake worker: a small script that takes jobs from the queue.* It does, as a session started with `--entry` (§6.22). The headless transport of the example starts the same script with `--prompt-file`.
-- *See the three stages finish in order and the two roles get their tasks.* They get their ticks: each stage of the pipeline is the work of a tick of one role, and test 2 sees them finish in order. Their tasks come from their schedules, which are off until the operator turns them on: test 8 turns one on.
-
 ### 7.15 docs: the quick start and the company guide
 
-**Builder: docs. Step 9. Paths: `README.md`, `docs`, `test/docs`.**
+**Step 9. Paths: `README.md`, `docs`.**
 
 This area has no declarations and no exports.
 
@@ -4704,66 +4130,21 @@ This area has no declarations and no exports.
 | File | What it holds |
 |---|---|
 | `README.md` | What Foreman is, its status, the quick start, a map of the docs, development, the license |
-| `docs/COMPANY-GUIDE.md` | How to write a company: the files of §6.5, a role and its charter, a pipeline, a transport, a module |
-| `docs/ARCHITECTURE.md` | This document, brought in step with what was built and rewritten for a stranger (below) |
-| `test/docs/*.test.ts` | The tests that keep the docs true |
+| `docs/COMPANY-GUIDE.md` | How to run a company: the files of §6.5, a role and its charter, a pipeline, a transport, a module, the console |
+| `docs/ARCHITECTURE.md` | This document: the architecture of the code that is here |
 
-**The quick start** in `README.md` is what a newcomer runs alone in five minutes, each step one command, and each command was run in a temporary folder before it was written here:
+**The quick start** in `README.md` is what a newcomer runs alone in five minutes, each step one command, and each command was run before it was written there: install from a clone (`npm install`, `npm run build`, and the command on the path with `npm link`, or `node dist/cli/main.js`), a copy of `examples/research-desk`, `foreman doctor`, the example's fake transport in force before the server starts, `foreman start`, `foreman run start` with the run waiting at the gate, `foreman run continue`, `foreman stop`. It says in one line what the process never does (§1.1), and it names the example folder.
 
-1. Install. The package is `@danikeyev/foreman`; while it is not published, it is installed from a checkout: `npm ci`, `npm run build`, `npm install -g .`. The command is `foreman`.
-2. A company: `foreman init` in an empty folder, or a copy of `examples/research-desk` into one.
-3. Check it: `foreman doctor`.
-4. Start the console: `foreman start`. The page opens.
-5. One pass of work: **Start a run** on the page, or `foreman run start`. Then a worker session is opened with the text of `foreman automation print`; it does the jobs, and the report is on the board.
-6. Stop: `foreman stop`.
+**The company guide** walks one company, the example, through its files and its working parts: the company folder and every config file with every field (§6.5), what a role's prompt contains and how a task is bounded (§6.6), the report protocol (§6.7), the board and the to-dos (§6.2), timers and schedules (§6.4), the pipeline and its stages (§6.3), the transports and the worker procedure (§6.12 to §6.14), the console and its cards (§6.15 to §6.17), the module registry (§6.15), and a last section that says plainly what version 0 leaves out (§1.4). It explains in its own words, for somebody who has not read the code; where a reader needs an exact text, it links to the section of this document and copies nothing.
 
-Before the quick start the README gives the name of the package, one paragraph of what Foreman is (§1.1) and its status: version 0, installed from a checkout while it is not published. The quick start says in one line what the process never does (§1.1), and it names the example folder. After it come a map of the docs, development (`npm run check`) and the license.
-
-**The company guide** walks through one company from `init` to a pipeline with an operator stage, with every file of §6.5 as it is, and points at the example. It has a section for each of these, in this order:
-
-1. The company folder, and every config file with every field.
-2. What a role's prompt contains, and how to bound a task.
-3. The report protocol.
-4. The board and the to-dos.
-5. Timers and schedules.
-6. The pipeline and its stages.
-7. Transports and the worker procedure.
-8. The console and its cards.
-9. The module registry.
-
-And a last section that says plainly what version 0 leaves out (§1.4). The guide explains in its own words, for somebody who has not read the code. Where a reader needs an exact text (a message, a table, the rules of the fields), it links to the section of `docs/ARCHITECTURE.md` and copies nothing.
-
-**This document at the docs step.** `docs/ARCHITECTURE.md` is brought in step with what was built, and rewritten for a stranger. Sections 0 to 4 and 7, which speak of builders, steps and reviews, become a description of how the kernel is put together: the areas, the rule of the dependencies, the files of each area, what each area exports. After it no file of the repository speaks of how the code was written: of who wrote an area, of the steps of the build or of a review. The word builder is left only where it means the prompt builder (§6.6.1), and step only where it means a stage of kind `step`, a turn of the worker procedure (§6.14) or the step of an algorithm. Sections 1, 5, 6 and 8 stay: a contract that was not built as it says is changed to what was built, and what was not built is dropped and named in §1.4. The tables the tests read stay where they are: the SQL of §6.1, the prompt of §6.14, the routes of §6.16, the commands of §6.18, the codes of §6.20 and the events of §6.24.
+**This document.** The tables that the tests read stay where they are: the SQL of §6.1 and the events of §6.24 are compared with the code by tests, the Files tables of section 7 are compared with the repository by the structure test (§7.13), and the page contract of §7.2 is compared with `src/web` by the tests of the page. The route table of §6.16, the commands of §6.18, the codes of §6.20 and the prompt of §6.14 are data in the code (`ROUTES`, `COMMANDS`, `HEALTH_CODES`, `DEFAULT_AUTOMATION_PROMPT`); the tests that compare each of them with this document are not in version 0.
 
 #### What docs calls
 
-Nothing. Its tests call every area.
-
-#### The tests docs must have (`test/docs`)
-
-1. Every command of `README.md` and `docs/COMPANY-GUIDE.md` is in `COMMANDS`, with its arguments.
-2. The route tables of §6.16 equal `ROUTES`, one row an entry: every row whose path begins with `/api/`, the row of a module's route left out, with its path up to `?` (the query string is no part of a route) and its token as the column says. The rows of **Reading** are routes without the token.
-3. The command tables of §6.18 equal `COMMANDS`, entry by entry; the two rows of `tick done` are one entry, with the flags of both. `name` is the words of the first column before its first `{…}`. `usage` is the first column as it is written, without its quotes, then the flags of the arguments cell in their order, each as the cell writes it without its quotes; a cell that names no `--flag` adds nothing. So `tick next` has the usage `tick next --as {name} --role {id} --kind {tick or task}`, and `timer set {id} '{spec}'` has `timer set {id} {spec}`.
-4. The codes of §6.20 equal `HEALTH_CODES`.
-5. The events of §6.24 equal `EVENT_KINDS`.
-6. The SQL block of §6.1 equals `MIGRATIONS[0].sql`, blank line for blank line, and applied alone it makes every table of §6.1.
-7. The prompt of §6.14 equals `automationPrompt` of a company without the file.
-8. The example's five config files (`company.json`, `roles.json`, `pipeline.json`, `transports.json`, `instructions.md`) load without an error.
-9. `README.md` has the six steps of the quick start and names the example.
-10. The text of the repository (`src`, `test`, `docs`, `examples`, `scripts`, `smoke`, `README.md`) has no personal path (no absolute path of a user's folder and no path of a checkout elsewhere on a disk), no email address, and no figure measured on a private system: no number written right before the word `token` or `tokens`.
-11. Every command of the quick start from the second step on runs in a temporary company, through the entry of the command line (`process.execPath` and `src/cli/main.ts`), and prints one line with `ok: true`. The company is a copy of the example with `server.port` set to 0 (§2.4); `start` is run with `--quiet`, so that no page is opened on the machine of the tests (§6.21); the server it started is stopped with `stop` before the folder is removed, whatever became of the test. The first step is run by no test: it changes the machine.
-12. Every block of `docs/ARCHITECTURE.md` that begins `// path: src/` equals its file, line for line; every block that begins `// excerpt:` is part of the file it names, declaration for declaration.
-
-#### Against the scope text
-
-The scope text of the brief and this document say different things in two places; this document holds.
-
-- *A quick start: install, copy the example, check it, start the console, stop.* The quick start has those steps and one more between start and stop, because a console that shows nothing teaches nothing: one pass of work, with a run started and a worker opened (above).
-- *`docs/ARCHITECTURE.md` brought in step with what was really built: keep the ownership table, now with the files that exist; keep the contracts; drop what was not built and say so.* So it is, and more: the parts that speak of how the code was built are rewritten for a stranger, because nothing in the docs may refer to builders, steps or reviews (above).
-
+Nothing.
 ### 7.16 smoke: the pack smoke
 
-**Builder: smoke. Step 9. Paths: `scripts`, `smoke`, `test/smoke`.**
+**Step 9. Paths: `scripts`, `smoke`.**
 
 This area has no declarations and no exports.
 
@@ -4772,44 +4153,19 @@ This area has no declarations and no exports.
 | File | What it holds |
 |---|---|
 | `scripts/copy-web.ts` | Copies `src/web` to `dist/web`; fails when `src/web/index.html` is not there |
-| `scripts/smoke.ts` | As it is, with one copy more (the example beside the consumer) and one check more: the installed package has `dist/web/index.html` |
+| `scripts/smoke.ts` | The pack smoke: it packs the package as npm would, installs the tarball into a scratch folder, checks what the installed package holds, and runs the consumer |
 | `smoke/consumer.ts` | The consumer's scenario below |
-| `test/smoke/*.test.ts` | The tests |
 
-**The build** must run the copy after `tsc`. `package.json` is the integrator's: the result of this area says that `scripts.build` must become `node scripts/clean-dist.ts && tsc -p tsconfig.build.json && node scripts/copy-web.ts`. Until then `dist/web` is not there, and the smoke fails on its new check: that is the expected state, and the result says so.
+**The build** runs the copy after `tsc`: `scripts.build` is `node scripts/clean-dist.ts && tsc -p tsconfig.build.json && node scripts/copy-web.ts`.
 
-**The consumer's scenario** (`smoke/consumer.ts`), with the installed package alone:
-
-1. A temporary company: a copy of `examples/research-desk`, without `company/state` and without `company/reports`. `scripts/smoke.ts` copies the example beside the consumer when it copies the consumer out of the source tree; the consumer copies it again into its own temporary folder, so that what it runs is never the example of the repository. It sets `server.port` to 0 in its copy (§2.4), so that the `doctor` of step 6 asks only the port of the server the consumer started.
-2. `openApp`, then `startServe` on port 0.
-3. `GET /api/health` answers.
-4. A task of the `researcher` role is queued through the public API; the example's fake worker, started with `--entry` (§6.22), takes it from the queue, writes the report and reports.
-5. The job is `done`: one validated outcome. Its usage row is there, and `GET /api/state` has the job.
-6. The installed command line: `{node} {the installed dist/cli/main.js} doctor --root {the company}` prints exactly one JSON line, and it says `ok: true`.
-7. Stop, close, remove the folder; print `{ "ok": true }`.
+**What the smoke proves**, in order: the tarball installs, and it holds `dist/index.d.ts`, the bin and `dist/web/index.html`; and a consumer that imports the package by its name alone — the consumer and a copy of the example are taken out of the source tree first, so that nothing but the installed tarball can satisfy them — runs the example company on it: a task of the `researcher` role is queued through the public API; the example's fake worker, started with `--entry` (§6.22), takes it from the queue, writes the report and reports; the job is `done`, one validated outcome, with its usage row; and the installed command line (`node {installed dist/cli/main.js} doctor --root {the company}`) prints exactly one JSON line that says `ok: true`. The consumer copies the example into a folder of its own, so what it runs is never the repository's; it sets `server.port` to 0 in its copy (§2.4), and stops everything it started before it removes the folder.
 
 #### What smoke calls
 
-The public API, by the package's name only: the consumer is copied out of the source tree and nothing else can satisfy its import.
-
-#### The tests smoke must have (`test/smoke`)
-
-1. `package.json`: `files` is `["dist"]`; `exports["."]` is `./dist/index.js` and `./dist/index.d.ts`; `types` is `./dist/index.d.ts`; `bin.foreman` is `./dist/cli/main.js`.
-2. `scripts.build` runs `clean-dist.ts`, `tsc -p tsconfig.build.json` and `copy-web.ts`, in that order.
-3. `scripts.check` runs the typecheck, the tests, the build and the smoke, in that order; `scripts.test` covers `test/**/*.test.ts`.
-4. `dependencies` is absent or empty; `devDependencies` is `typescript` and `@types/node`.
-5. `scripts/smoke.ts` checks `dist/web/index.html`, and copies the example beside the consumer.
-6. `smoke/consumer.ts` imports the package by its name and nothing relative.
-7. `scripts/copy-web.ts` and `scripts/smoke.ts` pass `node --check`.
-8. `smoke/consumer.ts` starts the fake worker of the copied example with `process.execPath` and `--entry`, the installed `dist/cli/main.js`; it starts no command through a shell.
-
-#### Against the scope text
-
-The scope text of the brief and this document agree on what the smoke proves. Two places say more here: the example is copied by `scripts/smoke.ts` and once more by the consumer (the scenario, step 1); and `package.json` is not this area's to change, so the copy step of the build is asked for and not made (above). The brief's list of what nobody touches names `scripts` and `smoke` as it names them to every area: they are this area's own paths (§2.6, §3).
-
+The public API, by the package's name only.
 ## 8. Decisions taken
 
-Every question the brief left open is answered here with the default this contract takes, and the alternative an operator may prefer. An alternative is a change to this document before an area is built, or a migration after it.
+The decisions the design takes, each with the alternative an operator may prefer.
 
 **D1. How do commands reach the ledger?** Decision: every command of the command line writes the ledger directly, as the same user, without the token and without the server. Only the launcher's commands and the page talk HTTP. Alternative: every command through HTTP, so there is one door to guard; then nothing works while the server is down.
 
@@ -4863,13 +4219,13 @@ Every question the brief left open is answered here with the default this contra
 
 **D26. How is the page made?** Decision: cards are HTML rendered on the server with an escaping tag; the page is a generic shell that carries out what the attributes ask. Alternative: render in the browser from the state document; then a company module cannot add a card without shipping a script.
 
-**D27. Which cards does the page have beyond the ones the brief listed?** Decision: a **Runs** card (the run with its stages and its logs) and a **Timers** card (every timer, the routine and a module's included). Alternative: the run inside the tick queue card, and the timers inside the roles card and the settings card.
+**D27. Which cards does the page have?** Decision: the nine of §6.15, among them a **Runs** card (the run with its stages and its logs) and a **Timers** card (every timer, the routine and a module's included). Alternative: the run inside the tick queue card, and the timers inside the roles card and the settings card.
 
 **D28. What may a company module import?** Decision: types only, with `import type`; what it uses at runtime it receives as its `ModuleApi`: the `html` tag, the errors, the clock, the paths, `addEvent`, and `query` and `queryOne` to read (D66). Alternative: an import of the package by name at runtime, which needs a build before the example can run from the sources.
 
 **D29. How many transports are in force for a company?** Decision: one transport is in force for the whole company, a setting; a headless transport watches the queue, and the pipeline never calls a transport. Alternative: a transport for each role, which needs a field outside the ten of `roles.json`.
 
-**D30. How many serve processes may a company have?** Decision: one serve process for a company. Alternative: several, with the work divided between them.
+**D30. How many serve processes may a company have?** Decision: one serve process for a company, and `serve` refuses while one answers already (§6.21). Alternative: several, with the work divided between them.
 
 **D31. What bounds a worker's sitting?** Decision: tracked in the ledger by the worker's name, with budgets from the flags or from `worker.maxJobs` and `worker.maxMinutes`. Alternative: a `worker` command without memory, and no bound on a sitting.
 
@@ -4879,15 +4235,15 @@ Every question the brief left open is answered here with the default this contra
 
 **D34. Is there an `init` command?** Decision: there is one, and it writes a company that works without overwriting a file. Alternative: none, and the guide says to copy the example.
 
-**D35. How is the server stopped?** Decision: gracefully, through `POST /api/stop` with the token the server wrote to `server.json`; the pid is killed only when that fails. Alternative: the pid only, which on Windows ends the process at once.
+**D35. How is the server stopped?** Decision: gracefully, through `POST /api/stop` with the token the server wrote to `server.json`; a pid is killed only when that fails, and only when `/api/health` and `server.json` name the same one — an answer alone is anybody's who holds the port (§6.21). Alternative: the pid alone, read from the file, which on Windows ends the process at once and can end the wrong one.
 
 **D36. Which port, and which state folder?** Decision: 8787, and `company/state`. Alternative: another number, or a folder outside the repository.
 
-**D37. Who owns a file two areas need, and which compiler option guards the syntax?** Decision: no file is written by two. The wiring of the command line is `src/app/wiring.ts`, app's, and one line in `src/cli/wiring.ts` that re-exports it, written beforehand and changed by nobody. `src/index.ts` is the integrator's from the start, and `NAME` and `VERSION` are foundation's, so that the public API is whole before any area is built. `erasableSyntaxOnly` goes into `tsconfig.json` on the shared request that the builder of foundation makes in its first result: TypeScript 7.0.2 knows it and it refuses what Node cannot strip. The integrator applies the request before the check of step 1, and the typecheck of every check after that enforces the rule (§3, §7.1). Alternative: a stub of the wiring inside cli's folder that app replaces, which breaks the rule that a builder writes under its own paths only; or a dynamic import with a computed path, which the build does not rewrite.
+**D37. How are the file two areas need and the syntax rule owned?** Decision: no file has two owners. The wiring of the command line is `src/app/wiring.ts`, app's, and one line in `src/cli/wiring.ts` that re-exports it, changed by nobody. `src/index.ts` is one `export *` per area's index, and `NAME` and `VERSION` are foundation's, so the public API is whole. `erasableSyntaxOnly: true` is in `tsconfig.json`: TypeScript 7 knows the option and it refuses what Node cannot strip, so the typecheck itself enforces the rule of §2.1 (§7.1). Alternative: the wiring re-exported from a file of cli's folder, which cli and app would both write; or a dynamic import with a computed path, which the build does not rewrite.
 
-**D38. Who owns the test helpers?** Decision: one set, in `test/core/helpers`: inside the test root of foundation, so its builder may write them and no other builder may; the other areas import them. The fake worker program is one of them. Alternative: a folder of its own outside every test root, which no builder may write; or a set an area, fifteen times the same fakes.
+**D38. Who owns the test helpers?** Decision: one set, in `test/core/helpers`, inside the test root of foundation; every area's tests import them, and none edits them. The fake worker program is one of them. Alternative: a folder of its own outside every test root; or a set per area, the same fakes written over.
 
-**D39. How is this document kept true?** Decision: the route table, the command table, the codes, the events and the migration are data in the code, and the docs test compares them with this document; a structure test keeps the import rules. Alternative: trust and review.
+**D39. How is this document kept true?** Decision: the migration and the events are data in the code, and the tests compare them with this document; a structure test keeps the import rules and the Files tables. The route table, the command table, the codes and the prompt are data in the code too (`ROUTES`, `COMMANDS`, `HEALTH_CODES`, `DEFAULT_AUTOMATION_PROMPT`); comparing each of them with this document is not in version 0. Alternative: trust alone.
 
 **D40. Who writes the usage rows, and when?** Decision: `job_attempts`, written by the queue in the transaction of the lease and of the end of the attempt. Alternative: a listener on the events of the queue, which loses a row when the process dies between the two.
 
@@ -4927,7 +4283,7 @@ Every question the brief left open is answered here with the default this contra
 
 **D58. How is the ledger migrated?** Decision: `PRAGMA user_version` is the version; one ordered list in the kernel, additive only, never edited once shipped; applied inside the one `BEGIN IMMEDIATE` transaction with which every opening begins, so a ledger is never half migrated, and a ledger another process holds is refused as `ledger.locked` after the busy timeout. Alternative: a table of the migrations applied, with a checksum of each, which notices an edited migration at the cost of a table and a rule more.
 
-**D59. Where does the token come from?** Decision: the server makes it at every start (24 random bytes in hex); it travels in the header the company names (`tokenHeader`, `X-Foreman-Token` by default), stands in the page's own HTML, and the launcher reads it from `server.json`. No command of the command line needs it. Alternative: a token the operator writes and keeps, which survives a restart but lies on the disk in clear and is one more secret to protect.
+**D59. Where does the token come from?** Decision: the server makes it at every start (24 random bytes in hex); it travels in the header the company names (`tokenHeader`, `X-Foreman-Token` by default), stands in the page's own HTML, and the launcher reads it from `server.json`, written readable by the user alone (§6.17). No command of the command line needs it. Alternative: a token the operator writes and keeps, which survives a restart but lies on the disk in clear and is one more secret to protect.
 
 **D60. Who may reach the server?** Decision: `127.0.0.1` only, the `Host` checked, no CORS header; the token guards every POST. Alternative: the other addresses of the machine too, with the token as a password, which puts the reports and the power to queue a prompt on the network.
 
@@ -4938,8 +4294,6 @@ Every question the brief left open is answered here with the default this contra
 **D63. Where does the worker procedure live?** Decision: `automation.md` in the company folder, over a default text in the kernel, printed by `foreman automation print` with its five placeholders filled. Alternative: the kernel's text only, which a company cannot change without a new version; or a procedure typed into a scheduler, outside the repository.
 
 **D64. What is the example company?** Decision: `examples/research-desk`: two roles, a researcher and a reviewer; one pipeline, `brief`, of three stages, ending in an operator stage; one headless transport over a fake worker; one company module. It calls no model and needs no network, so the end-to-end tests run it. Alternative: an example that calls a real model, which needs a key and cannot run in a test.
-
-**D65. Where the scope text of a brief and this document differ, which holds?** Decision: this document, named or not: the last part of each area names the differences that were known (§2.6), and a builder names in its result one it finds that is not there. Alternative: the scope text, which was written first, but not against the signatures.
 
 **D66. What may a report handler change, and how does module code read the ledger?** Decision: a handler has three tools, `openTodo`, `createTask` and `park`: the queue's own functions, inside the transaction of the acceptance. Module code reads any table through `query` and `queryOne` of its `ModuleApi`. It writes no row by hand and changes no file (§6.9, §6.15). Alternative: `execute` and `tx` given to every module, which lets one write a kernel table around its state machine.
 
@@ -4967,7 +4321,7 @@ Every question the brief left open is answered here with the default this contra
 
 **D78. Where is the example documented?** Decision: in its own `README.md`, file by file and field by field. JSON has no comments, and the loaders refuse a field nobody knows (§6.22). Alternative: comments inside the files, which would make them no JSON.
 
-**D79. What does the quick start show?** Decision: six steps, with one pass of work between start and stop (§7.15). Alternative: four steps, which end on a console that shows nothing.
+**D79. What does the quick start show?** Decision: the whole pass — install, a company copied from the example, `doctor`, the transport in force, `start`, a run to its gate and past it, `stop` — so it ends on work done, not on an empty console (§7.15). Alternative: four steps, which end on a console that shows nothing.
 
 **D80. How does a card get the fields of the settings?** Decision: the context of a card carries the sections in force, `settingsSections`, which the server gives it from what the composition root collected (§6.15). Alternative: a key of the state document, which the page does not read; or the settings card asking each area itself, which leaves out the sections of the company's modules.
 
@@ -4983,7 +4337,7 @@ Every question the brief left open is answered here with the default this contra
 
 **D86. What does a copy do when the page has no clipboard?** Decision: the text is selected on the page and a toast says so; nothing is sent (§7.2). Alternative: nothing, which leaves the one way to copy a prompt silent on a page that is not secure, or when the browser refuses the write.
 
-**D87. May a builder add a file the Files table of its area does not name?** Decision: yes, under the paths of its area, with a shared request for the row of the file; the structure test checks that every file under `src` is in the folder of one area and that every path the tables name is there (§2.2, §7.13). Alternative: a test that refuses every unnamed file, which stops a split the rule of 400 lines asks for until the integrator comes.
+**D87. May a file be added that the Files table of its area does not name?** Decision: yes, under the paths of its area, with the row of the file added to the table; the structure test checks that every file under `src` is in the folder of one area and that every path the tables name is there (§2.2, §7.13). Alternative: a test that refuses every unnamed file, which stops a split the rule of 400 lines asks for.
 
 **D88. Which fields of a `job` stage may be left out?** Decision: `authority`, which is `propose` then, and `reads`, `notReads`, `commands` and `rules`, which are empty lists then; `role`, `task` and `writes` are needed, and so are `uses` and `limitMinutes` of a `step` (§6.5.5). Alternative: every field given, as `roles.json` has it, which makes a stage carry four empty lists to say nothing.
 
