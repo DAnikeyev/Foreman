@@ -90,7 +90,8 @@ test("3. a POST without the token, and with a wrong one: 403; with the right one
   const wrong: [string | null, string][] = [
     [null, "without the header"],
     ["", "an empty header"],
-    [`0${r.handle.token.slice(1)}`, "wrong at its first character"],
+    // Another first character: the token's own begins with `0` one time in sixteen.
+    [`${r.handle.token[0] === "0" ? "1" : "0"}${r.handle.token.slice(1)}`, "wrong at its first character"],
     [r.handle.token.slice(0, -1), "one character short"],
     [`${r.handle.token}0`, "one character long"],
     [r.handle.token.toUpperCase(), "the same in another case"],

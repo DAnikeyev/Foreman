@@ -15,8 +15,11 @@ import type { ReportHandlerRegistry, ReportSection, ReportSectionHandler, Report
 /** A title is cut to this many characters (§6.7). */
 const TITLE_CHARS = 200;
 
-/** What one line of a report asks for the operator (§6.7). A report is written by a model: a list marker, bold and any case are read. */
-const ASKS = /^\s*(?:[-*+]|\d+[.)])?\s*(\*\*|__)?\s*needs the operator:\s*(.*)$/i;
+/**
+ * What one line of a report asks for the operator (§6.7). A report is written by a model: a list
+ * marker, bold and any case are read, and the colon may stand inside the bold or after it.
+ */
+const ASKS = /^\s*(?:[-*+]|\d+[.)])?\s*(\*\*|__)?\s*needs the operator\s*(?:\*\*|__)?\s*:\s*(.*)$/i;
 const MARKS = ["**", "__"] as const;
 
 /**

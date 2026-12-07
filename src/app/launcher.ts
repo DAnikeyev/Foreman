@@ -2,9 +2,9 @@
 // commands that talk to the server over HTTP; every other command works on the ledger alone.
 //
 // The launcher never starts a second server of a company, and never stops a process it was not told
-// of over HTTP: a pid is killed only when the server named it, and `server.json`, which carries the
-// token, is read for the token alone. The server it starts is detached and has no window, so it
-// outlives the command and the window that ran it.
+// of: a pid is killed only when the server named it over HTTP and `server.json`, which carries the
+// token, names the same one, for an answer alone is anybody's who holds the port. The server it
+// starts is detached and has no window, so it outlives the command and the window that ran it.
 
 import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
@@ -79,7 +79,7 @@ const nodeSpawn: NodeSpawn = (file, args, options) => spawn(file, args, options)
  * is a connection refused, a timeout, or a port nobody listens on. Something that answered and is no
  * server of Foreman gives an object that says so: it must not read as silence.
  */
-async function ask(options: LaunchOptions, port: number, route: string, init?: Init): Promise<unknown> {
+async function ask(options: Pick<LaunchOptions, "fetch">, port: number, route: string, init?: Init): Promise<unknown> {
   // Node's own `fetch`, with 1.5 s to answer, unless a test gives one.
   const fetch = options.fetch ?? ((url: string, given?: Init) => globalThis.fetch(url, { ...given, signal: AbortSignal.timeout(ASK_MS) }));
   try {
@@ -104,6 +104,18 @@ function whoAnswered(answer: unknown, root: string): Answered {
   if (!samePath(resolve(other), resolve(root))) return { side: "company", root: other };
   const pid = answer.app.pid;
   return { side: "mine", pid: typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : null };
+}
+
+/**
+ * The server of this company that answers now (§6.21): its port and the process it says it is, or
+ * null when none does. `serve` asks before it starts: two servers of one company would lease the
+ * same jobs, and on port 0 nothing else would say no.
+ */
+export async function serverOf(ctx: Ctx): Promise<{ port: number; pid: number | null } | null> {
+  const port = askedPort(ctx);
+  if (port === null) return null;
+  const who = whoAnswered(await ask({}, port, HEALTH), ctx.root);
+  return who.side === "mine" ? { port, pid: who.pid } : null;
 }
 
 /** What `start` says when another holds the port (§6.21). */
@@ -272,10 +284,15 @@ export async function launcherStop(options: LaunchOptions): Promise<LaunchResult
   // 3. This company's server answers. The runs are read first; then only the pid it named over HTTP is stopped.
   const pid = who.pid;
   if (pid === null) return { ok: false, command: "stop", error: `the server on ${address(port)} did not say which process it is: nothing was stopped` };
-  const runs = activeRuns(ctx);
   const file = readServerFile(ctx);
-  // The graceful way needs the token, which only `server.json` has: it is this server's when the file names the pid the server named.
-  const token = file !== null && file.pid === pid && file.token !== "" ? file.token : null;
+  // Two must name the same process before anything is stopped: the answer, which anybody who holds the port can give, and `server.json`, which the server of this company wrote.
+  if (file === null || file.pid !== pid) {
+    const said = file === null ? "there is no server.json" : `server.json names process ${file.pid}`;
+    return { ok: false, command: "stop", error: `the server on ${address(port)} says it is process ${pid} and ${said}: nothing was stopped` };
+  }
+  const runs = activeRuns(ctx);
+  // The graceful way needs the token, which only `server.json` has: with a file that names the server, the token is its own.
+  const token = file.token !== "" ? file.token : null;
   let graceful = false;
   if (token !== null) {
     await ask(options, port, STOP, { method: "POST", headers: { [ctx.company.tokenHeader]: token } });

@@ -122,6 +122,8 @@ test("the bold marks of a title: those that enclose it are no part of it, and th
       "Needs the operator: look at what __init__.py does",
       // The label's closing mark first, then a title written whole in bold.
       "**Needs the operator:** **Publish now**",
+      // The colon outside the bold: the form a model writes the most.
+      "- **Needs the operator**: Publish the page",
       // Only marks: no title.
       "Needs the operator: __",
       "",
@@ -130,7 +132,7 @@ test("the bold marks of a title: those that enclose it are no part of it, and th
   await r.queue.complete(job.id, r.report(job));
   assert.deepEqual(
     todos(r.queue).map((one) => one.title),
-    ["Approve the draft", "**approve** the draft, then **publish**", "look at what __init__.py does", "Publish now"],
+    ["Approve the draft", "**approve** the draft, then **publish**", "look at what __init__.py does", "Publish now", "Publish the page"],
   );
 });
 

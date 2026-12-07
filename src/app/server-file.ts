@@ -41,7 +41,8 @@ export function readServerFile(ctx: Ctx): ServerFile | null {
 export function writeServerFile(ctx: Ctx, file: ServerFile): void {
   mkdirSync(dirname(ctx.paths.server), { recursive: true });
   const temporary = `${ctx.paths.server}.${file.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(file, null, 2)}\n`, "utf8");
+  // For its owner alone, where the system knows modes (§6.17): the file carries the token, which is the one power of the server.
+  writeFileSync(temporary, `${JSON.stringify(file, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
   renameSync(temporary, ctx.paths.server);
 }
 

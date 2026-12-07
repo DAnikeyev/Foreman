@@ -2,7 +2,7 @@
 // says of itself what the launcher reads, stops from each of its roads with nothing left behind, and
 // undoes what it started when a step fails on the way. The clock is the test's; a look is 20 ms of the machine.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { test } from "node:test";
 import { changeSettings, execute, iso, recentEvents, VERSION } from "../../src/core/index.ts";
 import { QUEUE_SETTINGS } from "../../src/jobs/index.ts";
@@ -61,6 +61,8 @@ test("7. startServe on port 0: /api/health answers; server.json is there with th
   // Written through a temporary file and a rename: one file is there, and nothing beside it.
   assert.deepEqual(serverFile(r), { pid: PID, port, token: handle.token, startedAt: iso(app.ctx.clock()), root: r.world.root, version: VERSION });
   assert.equal(handle.token.length, 48, "24 random bytes in hex");
+  // Where the system knows modes, the file is for its owner alone: it carries the token.
+  if (process.platform !== "win32") assert.equal(statSync(app.ctx.paths.server).mode & 0o777, 0o600);
   assert.deepEqual(stateFiles(r).filter((name) => name.startsWith("server.json")), ["server.json"]);
   assert.deepEqual(kinds(r), ["app.started"]);
   assert.equal(recentEvents(r.world.ctx.ledger, 100).at(0)?.message, `serve started: pid ${PID}, port ${port}`);
@@ -133,7 +135,7 @@ test("13. a step that ends makes the stream send one change: Engine.onChange thr
   stream.close();
 });
 
-test("15. a second startServe, by another openApp of the same root, on the port of the first: rejected with port {n} is taken; the first still answers; the second's engine follows nothing, and its close() does no harm", async (t) => {
+test("15. a second startServe, by another openApp of the same root, on the port of the first: refused, for a server of the company answers already; the first still answers; the second's engine follows nothing, and its close() does no harm", async (t) => {
   const port = await freePort();
   const r = rig(t, { world: { company: { server: { port } } } });
   const first = await r.open();
@@ -142,7 +144,7 @@ test("15. a second startServe, by another openApp of the same root, on the port 
   const file = serverFile(r);
 
   const second = await r.open();
-  await rejection(() => startServe(second, {}), "port.taken", `port ${port} is taken`);
+  await rejection(() => startServe(second, {}), "app.serve", `a server of this company already answers on port ${port} (process ${process.pid}): stop it first`);
   assert.deepEqual([second.engine.following(), serverFile(r)], [[], file], "nothing of the first was touched");
   assert.equal(stateFiles(r).filter((name) => name.includes(".tmp")).length, 0, "and no temporary file was left");
 
@@ -154,6 +156,19 @@ test("15. a second startServe, by another openApp of the same root, on the port 
   assert.equal(body<{ ok: boolean }>(await served.post("/api/stop", {})).ok, true);
   await until(async () => await r.silent(port), "the first to stop");
   assert.equal(existsSync(first.ctx.paths.server), false);
+});
+
+test("15b. a second startServe on port 0, while the first answers: refused before anything is started, and the first still answers", async (t) => {
+  const r = rig(t);
+  const first = await r.open();
+  const served = await r.serve({ app: first });
+  const file = serverFile(r);
+  const second = await r.open();
+  await rejection(() => startServe(second, {}), "app.serve", `a server of this company already answers on port ${served.handle.port} (process ${process.pid}): stop it first`);
+  assert.deepEqual([second.engine.following(), serverFile(r)], [[], file], "nothing of the first was touched");
+  assert.equal(healthOf(await served.get("/api/health")).ok, true, "the first still answers");
+  await second.close();
+  await served.handle.stop();
 });
 
 test("16. a transport in force whose start throws (a module of the options adds it): startServe rejects with the error, and nothing is left running", async (t) => {

@@ -111,13 +111,23 @@ test("24. stop when the graceful way fails: the pid is killed (the fake records 
   assert.equal(r.world.clock.now() - before, 10_000, "the whole of the graceful wait went by, by the clock");
   assert.equal(existsSync(r.file(SERVER)), false);
 
-  // There is no token: `server.json` names another process. The graceful way is not tried, and that file is not this server's to remove.
-  serverFile(r, { pid: PID + 4, port: PORT, token: TOKEN });
+  // The file names the server and has no token: the graceful way is not tried, and the pid is killed.
+  serverFile(r, { pid: PID, port: PORT, token: "" });
   const other = fakeLauncher(r);
   const killedToo = await killing(async () => {
-    assert.deepEqual(await other.stop(), { ok: true, stopped: PID, graceful: false, runs: [] });
+    assert.deepEqual(await other.stop(), { ok: true, stopped: PID, graceful: false, runs: [], removed: "a stale server.json" });
   }, other, going);
-  assert.deepEqual([killedToo, other.calls.filter((one) => one.route === "/api/stop").length, existsSync(r.file(SERVER))], [[[PID, undefined]], 0, true]);
+  assert.deepEqual([killedToo, other.calls.filter((one) => one.route === "/api/stop").length, existsSync(r.file(SERVER))], [[[PID, undefined]], 0, false]);
+
+  // The file names another process than the server says it is: an answer alone is anybody's who holds the port, so nothing is stopped, and the file is not this server's to remove.
+  serverFile(r, { pid: PID + 4, port: PORT, token: TOKEN });
+  const stranger = fakeLauncher(r);
+  stranger.answer(going);
+  assert.deepEqual([await stranger.stop(), stranger.calls], [
+    { ok: false, command: "stop", error: `the server on ${ADDRESS} says it is process ${PID} and server.json names process ${PID + 4}: nothing was stopped` },
+    asked(PORT),
+  ]);
+  assert.equal(existsSync(r.file(SERVER)), true);
 
   // Where the system has signals, that kill is a term, and a server of Foreman answers a term as it answers `POST /api/stop`: with the stop that
   // already failed to end. One that goes on answering is killed with the signal no process answers, and that ends it. The pid is the same both times.
@@ -154,8 +164,8 @@ test("24. stop when the graceful way fails: the pid is killed (the fake records 
     20_000,
   ]);
 
-  // A process the system does not let be ended is said with what the system said.
-  serverFile(r, { pid: PID + 4, port: PORT, token: TOKEN });
+  // A process the system does not let be ended is said with what the system said (a file without a token names it).
+  serverFile(r, { pid: PID, port: PORT, token: "" });
   const denied = fakeLauncher(r);
   denied.answer(() => health(r.world.root, PID));
   const real = process.kill;

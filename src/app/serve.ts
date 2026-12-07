@@ -9,7 +9,7 @@
 // three end in one place. The rows of the runs are left as they are: the next start of an engine
 // takes a run up where it stood (§6.3.5).
 
-import { addEvent, ConfigError, iso, loadCompany, readSettings, VERSION } from "../core/index.ts";
+import { addEvent, ConfigError, ForemanError, iso, loadCompany, readSettings, VERSION } from "../core/index.ts";
 import type { Settings } from "../core/index.ts";
 import { assessHealth, createHealthSweep } from "../health/index.ts";
 import type { ConfigReader, Health, HealthInput } from "../health/index.ts";
@@ -21,6 +21,7 @@ import { loadTransports, WORKER_SETTINGS } from "../transports/index.ts";
 import type { TransportHandle, TransportState } from "../transports/index.ts";
 import { usageSummary } from "../usage/index.ts";
 import { partsOf } from "./app.ts";
+import { serverOf } from "./launcher.ts";
 import { removeServerFile, writeServerFile } from "./server-file.ts";
 import type { App, ServeHandle, ServeOptions } from "./types.ts";
 
@@ -48,7 +49,7 @@ function said(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** What `serve` runs (§6.21). It listens before anything is started: a port that is taken rejects it, and nothing is left running. A step that fails undoes what the steps before it started (§7.13). */
+/** What `serve` runs (§6.21). A server of the company that answers already refuses it; then it listens before anything is started: a port that is taken rejects it, and nothing is left running. A step that fails undoes what the steps before it started (§7.13). */
 export async function startServe(app: App, options?: ServeOptions): Promise<ServeHandle> {
   const { ctx } = app;
   const parts = partsOf(app);
@@ -56,6 +57,12 @@ export async function startServe(app: App, options?: ServeOptions): Promise<Serv
   const given = options ?? {};
   const sections = app.settingsSections();
   const startedAt = ctx.clock();
+
+  // 0. One server for a company (§6.21): two would lease the same jobs, and on port 0 nothing else would say no.
+  const already = await serverOf(ctx);
+  if (already !== null) {
+    throw new ForemanError("app.serve", `a server of this company already answers on port ${already.port}${already.pid === null ? "" : ` (process ${already.pid})`}: stop it first`);
+  }
 
   // 1. The transport in force (§6.23), read and found before anything listens (D83): it decides what is started under the server.
   const id = String(readSettings(ctx.ledger, sections).transport.id);
