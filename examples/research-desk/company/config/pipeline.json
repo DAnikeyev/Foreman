@@ -1,0 +1,50 @@
+{
+  "pipelines": [
+    {
+      "id": "brief",
+      "title": "A research brief",
+      "stages": [
+        {
+          "name": "draft",
+          "title": "Write the draft",
+          "kind": "job",
+          "role": "researcher",
+          "authority": "propose",
+          "task": [
+            "Write the draft of a research brief for this run, at the file named below.",
+            "Build it on the reports of the researcher under company/reports/researcher: a finding a line, each with the file it came from. With no report there, say so at the top of the draft."
+          ],
+          "reads": ["company/reports/researcher"],
+          "notReads": ["company/state: the ledger and the prompt files are the kernel's; what a role needs of the board is in its prompt"],
+          "writes": [
+            {
+              "path": "company/runs/<run>/draft.md",
+              "shape": "The draft of the brief, in markdown: a ## Findings part, a finding a line with its file"
+            }
+          ],
+          "commands": [],
+          "rules": ["No claim without the file it came from, and no finding the reports do not hold."]
+        },
+        {
+          "name": "review",
+          "title": "Judge the draft",
+          "kind": "job",
+          "role": "reviewer",
+          "authority": "propose",
+          "task": ["Judge the draft of this run, the file named under what to read, and write the verdict at the file named below."],
+          "reads": ["company/runs/<run>/draft.md"],
+          "notReads": ["company/reports/researcher: judge the draft as it stands, not the reports behind it"],
+          "writes": [
+            {
+              "path": "company/runs/<run>/verdict.json",
+              "shape": "The verdict, as JSON: verdict, one of accept, revise or reject; and reasons, a line each"
+            }
+          ],
+          "commands": [],
+          "rules": ["Decide nothing but the verdict: whether a run goes on is the operator's, at the stage after this one."]
+        },
+        { "name": "release", "title": "Approve the brief", "kind": "operator" }
+      ]
+    }
+  ]
+}
