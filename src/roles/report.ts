@@ -67,6 +67,21 @@ function headingOf(line: string): string | undefined {
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
+/** The fence that is open: its mark and its length. */
+type Fence = { mark: string; length: number };
+
+/**
+ * The fence open after a line. One opens with three back ticks or three tildes, and ends with the same
+ * mark, at least as long, and nothing said after it. A report is read as markdown is: a line inside a
+ * fence is code, whoever wrote it.
+ */
+function fenceAfter(fence: Fence | undefined, line: string): Fence | undefined {
+  const marks = FENCE.exec(line);
+  if (fence === undefined) return marks === null ? undefined : { mark: marks[1][0], length: marks[1].length };
+  if (marks !== null && marks[1][0] === fence.mark && marks[1].length >= fence.length && marks[2].trim() === "") return undefined;
+  return fence;
+}
+
 /**
  * The sections of a report whose heading is wanted, in the order they stand in it: from the heading to
  * the next heading of any level. A heading inside a fenced block of code is none (§6.9).
@@ -74,7 +89,7 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 function sectionsOf(job: Job, lines: string[], wanted: (heading: string) => boolean): ReportSection[] {
   const found: ReportSection[] = [];
   let open: { heading: string; lines: string[] } | undefined;
-  let fence: { mark: string; length: number } | undefined;
+  let fence: Fence | undefined;
   const close = (): void => {
     if (open === undefined) return;
     // Without empty lines at both ends.
@@ -84,15 +99,10 @@ function sectionsOf(job: Job, lines: string[], wanted: (heading: string) => bool
     open = undefined;
   };
   for (const line of lines) {
-    const marks = FENCE.exec(line);
-    if (fence !== undefined) {
-      // A fence ends with the same mark, at least as long, and nothing said after it.
-      if (marks !== null && marks[1][0] === fence.mark && marks[1].length >= fence.length && marks[2].trim() === "") fence = undefined;
-      open?.lines.push(line);
-      continue;
-    }
-    if (marks !== null) {
-      fence = { mark: marks[1][0], length: marks[1].length };
+    const inside = fence !== undefined;
+    fence = fenceAfter(fence, line);
+    if (inside || fence !== undefined) {
+      // The lines of a fenced block, and the fences themselves, are the section's and are no heading.
       open?.lines.push(line);
       continue;
     }
@@ -176,7 +186,12 @@ export function reportProtocol(handlers: ReportHandlerRegistry, queue: Queue): A
     // A byte order mark at the start of a report is how the file was written, not a part of its first line.
     const lines = report.text.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/);
     const seen = new Set<string>();
+    let fence: Fence | undefined;
     for (const line of lines) {
+      // A line inside a fenced block of code is a quotation: it asks for nothing, whoever it names (§6.7).
+      const inside = fence !== undefined;
+      fence = fenceAfter(fence, line);
+      if (inside) continue;
       const title = askedTitle(line);
       if (title === undefined || title === "" || seen.has(title)) continue;
       seen.add(title);

@@ -109,6 +109,57 @@ test("19. the same title twice in one report opens one to-do", async (t) => {
   assert.deepEqual(opened[0].task, ["Needs the operator: Approve the draft"]);
 });
 
+test("a line inside a fenced block of code asks for nothing; the same line after the fence asks", async (t) => {
+  const r = rig(t);
+  let followed = 0;
+  r.handlers.register({ heading: "Follow-ups", handle: () => void (followed += 1) });
+  // A report that quotes what an older report asked for, in a block of code: the report is read once, and the
+  // block is no heading either (§6.9).
+  const job = r.task();
+  await r.hold(
+    job,
+    [
+      "# Report",
+      "",
+      "Needs the operator: Approve the draft",
+      "",
+      "What the report before this one asked for:",
+      "",
+      "```md",
+      "- **Needs the operator:** Publish the page",
+      "## Follow-ups",
+      "- one",
+      "```",
+      "",
+      "~~~text",
+      "Needs the operator: sign the form",
+      "```",
+      "Needs the operator: answer the mail",
+      "~~~",
+      "",
+      "Needs the operator: **Publish the page**",
+      "Needs the operator: sign the form",
+      "",
+      "## Follow-ups",
+      "- two",
+      "",
+    ].join("\n"),
+  );
+  const done = await r.queue.complete(job.id, r.report(job));
+  assert.deepEqual([done.status, followed], ["done", 1], "the one section is the one outside the block");
+  assert.deepEqual(
+    todos(r.queue).map((one) => one.title),
+    ["Approve the draft", "Publish the page", "sign the form"],
+    "nothing inside either block, and the back ticks inside the block of tildes do not close it",
+  );
+
+  // A fence that never closes holds every line after it.
+  const unclosed = r.task();
+  await r.hold(unclosed, "# Report\n\n```\nNeeds the operator: Approve the draft\n");
+  const second = await r.queue.complete(unclosed.id, r.report(unclosed));
+  assert.deepEqual([second.status, second.result?.todos], ["done", []]);
+});
+
 test("the bold marks of a title: those that enclose it are no part of it, and those inside stay", async (t) => {
   const r = rig(t);
   const job = r.task();

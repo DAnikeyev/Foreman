@@ -1028,6 +1028,8 @@ The report of a job is the first path of its `writes`. When the accepted job is 
 
 **A line that asks for the operator.** A line asks when, after an optional list marker (`-`, `*`, `+`, `1.` or `1)`) and spaces, it says `Needs the operator` in any case, wrapped in an optional bold mark (`**` or `__`), the colon inside the bold or after it: `- **Needs the operator:** fix it` and `- **Needs the operator**: fix it` both ask. The title is the text after the colon, trimmed, without the bold marks that were the label's own or that enclose the title whole; a mark inside stays. An empty title opens nothing.
 
+**A line inside a fenced block of code asks for nothing.** A fence opens with three back ticks or three tildes after at most three spaces, and ends with the same mark, at least as long, with nothing after it; a fence that never closes holds every line to the end of the report. A report that quotes the line of an older report in a block of code opens nothing for it; the same line outside a block asks. The report is read for fences once, here: a heading inside a block is no heading either (§6.9).
+
 **What it makes.** One to-do for each title, through `openTodo`: kind `todo`, status `open`, origin `report`, `parentId` the job, `task` the whole line as its one line, `note` = `asked for by the {role} job {id}: {job title}`. The title is cut to 200 characters. The same title twice in one report opens one to-do. The ids of the to-dos go into `result.todos` and into the event `job.done`.
 
 **Then the section handlers** (§6.9) run, in the same transaction.
@@ -1094,7 +1096,7 @@ export type FollowUpInput = Omit<TaskInput, "origin" | "parent" | "as">;
 
 A handler is module code: it has no import of Foreman at runtime (§4, D28), so every means it has is given to it.
 
-- A section starts at an ATX heading (`#` to `######`) whose text equals the registered heading, in any case. Two handlers with one heading are refused.
+- A section starts at an ATX heading (`#` to `######`) whose text equals the registered heading, in any case. Two handlers with one heading are refused. A heading inside a fenced block of code is no heading: the fences are those of §6.7.
 - The handler is synchronous and runs inside the accepting transaction, after the to-dos of the lines (§6.7). The handlers of the sections a report has run in the order the sections stand in it.
 - **What it may change**, and nothing else: a to-do is opened (`tools.openTodo`), a task is queued (`tools.createTask`: a role and the text of its task, or a title, as `task add` makes one, but of origin `report`), a task is parked (`tools.park`). The three are the queue's own functions in the same transaction, and their refusals are the queue's: a handler that lets one through refuses the report with it.
 - **What it may read**: any table, through `query` and `queryOne` of its `ModuleApi` (§6.15) with `tools.ctx.ledger`; and the files under `tools.ctx.root`.
