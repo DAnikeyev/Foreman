@@ -14,10 +14,10 @@ function queueOf(settings: Settings): QueueLimits {
   return settings.queue as unknown as QueueLimits;
 }
 
-const WIDE: QueueLimits = { attempts: 20, leaseMinutes: 1440, backoffMinutes: [0, 1440] };
+const WIDE: QueueLimits = { attempts: 20, leaseMinutes: 1440, backoffMinutes: [0, 1440], batchMax: 100 };
 
-test("the section queue has the three fields of §6.23 with their ranges, and a ledger that says nothing gives DEFAULT_QUEUE_LIMITS", (t) => {
-  assert.deepEqual(DEFAULT_QUEUE_LIMITS, { attempts: 3, leaseMinutes: 30, backoffMinutes: [1, 5, 15, 60] });
+test("the section queue has the four fields of §6.23 with their ranges, and a ledger that says nothing gives DEFAULT_QUEUE_LIMITS", (t) => {
+  assert.deepEqual(DEFAULT_QUEUE_LIMITS, { attempts: 3, leaseMinutes: 30, backoffMinutes: [1, 5, 15, 60], batchMax: 4 });
   assert.deepEqual([QUEUE_SETTINGS.id, QUEUE_SETTINGS.title], ["queue", "Queue"]);
   assert.deepEqual(
     QUEUE_SETTINGS.fields.map((field) => [field.key, field.type, field.min, field.max, field.minItems, field.maxItems, field.default]),
@@ -25,6 +25,7 @@ test("the section queue has the three fields of §6.23 with their ranges, and a 
       ["attempts", "integer", 1, 20, undefined, undefined, 3],
       ["leaseMinutes", "integer", 1, 1440, undefined, undefined, 30],
       ["backoffMinutes", "integer[]", 0, 1440, 1, 10, [1, 5, 15, 60]],
+      ["batchMax", "integer", 1, 100, undefined, undefined, 4],
     ],
   );
   // What the settings card shows: a name for each field, and what it is about.
@@ -38,7 +39,7 @@ test("the section queue has the three fields of §6.23 with their ranges, and a 
   const read = (): QueueLimits => queueOf(readSettings(world.ctx.ledger, [QUEUE_SETTINGS]));
   const change = (patch: Record<string, unknown>): QueueLimits => queueOf(changeSettings(world.ctx, [QUEUE_SETTINGS], "queue", patch));
   assert.deepEqual(read(), DEFAULT_QUEUE_LIMITS);
-  assert.deepEqual(change({ attempts: 20, leaseMinutes: 1440, backoffMinutes: [0, 1440] }), WIDE, "the ends of the ranges are allowed");
+  assert.deepEqual(change({ attempts: 20, leaseMinutes: 1440, backoffMinutes: [0, 1440], batchMax: 100 }), WIDE, "the ends of the ranges are allowed");
   // A field of a list comes as a text too, as the one input of a form gives it (§6.23).
   assert.deepEqual(change({ backoffMinutes: "2, 10" }), { ...WIDE, backoffMinutes: [2, 10] });
   // An empty text came from an empty form: it is left out, so it changes nothing.
@@ -56,7 +57,9 @@ test("the section queue has the three fields of §6.23 with their ranges, and a 
     [{ backoffMinutes: "1, -1" }, /settings queue\.backoffMinutes\[1\]: must be a whole number from 0 to 1440 \(got -1\)/],
     [{ backoffMinutes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }, /settings queue\.backoffMinutes: must be a list of 1 to 10 whole numbers, each from 0 to 1440 \(got \[1,2,3,4,5,6,7,8,9,10,11\]\)/],
     [{ backoffMinutes: 5 }, /settings queue\.backoffMinutes: must be a list of 1 to 10 whole numbers, each from 0 to 1440 \(got 5\)/],
-    [{ nope: 1 }, /settings queue: unknown field "nope": the fields are attempts, leaseMinutes, backoffMinutes/],
+    [{ batchMax: 0 }, /settings queue\.batchMax: must be a whole number from 1 to 100 \(got 0\)/],
+    [{ batchMax: 101 }, /settings queue\.batchMax: must be a whole number from 1 to 100 \(got 101\)/],
+    [{ nope: 1 }, /settings queue: unknown field "nope": the fields are attempts, leaseMinutes, backoffMinutes, batchMax/],
   ];
   for (const [patch, message] of wrong) configError(() => change(patch), message);
   assert.deepEqual(read(), kept, "a refused change wrote nothing");
@@ -70,10 +73,10 @@ test("the section queue has the three fields of §6.23 with their ranges, and a 
 
 test("backoffMinutes: the n-th failed attempt waits for the n-th number, and the last number for every attempt after", () => {
   assert.deepEqual([1, 2, 3, 4, 5, 9].map((attempts) => backoffMinutes(DEFAULT_QUEUE_LIMITS, attempts)), [1, 5, 15, 60, 60, 60]);
-  assert.deepEqual([1, 2, 3].map((attempts) => backoffMinutes({ attempts: 3, leaseMinutes: 30, backoffMinutes: [2] }, attempts)), [2, 2, 2]);
-  assert.deepEqual([1, 2, 3, 4].map((attempts) => backoffMinutes({ attempts: 4, leaseMinutes: 30, backoffMinutes: [0, 7, 90] }, attempts)), [0, 7, 90, 90]);
+  assert.deepEqual([1, 2, 3].map((attempts) => backoffMinutes({ ...DEFAULT_QUEUE_LIMITS, backoffMinutes: [2] }, attempts)), [2, 2, 2]);
+  assert.deepEqual([1, 2, 3, 4].map((attempts) => backoffMinutes({ ...DEFAULT_QUEUE_LIMITS, backoffMinutes: [0, 7, 90] }, attempts)), [0, 7, 90, 90]);
   // A list a caller left empty is no list: the default waits for every attempt, the third as the third.
-  assert.deepEqual([1, 3, 9].map((attempts) => backoffMinutes({ attempts: 3, leaseMinutes: 30, backoffMinutes: [] }, attempts)), [1, 15, 60]);
+  assert.deepEqual([1, 3, 9].map((attempts) => backoffMinutes({ ...DEFAULT_QUEUE_LIMITS, backoffMinutes: [] }, attempts)), [1, 15, 60]);
 });
 
 test("the registry: a validator is set for a role, got by its id, and the roles are listed once, in the order they were registered", () => {

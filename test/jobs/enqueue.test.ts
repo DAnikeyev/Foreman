@@ -159,7 +159,7 @@ test("the most attempts is copied from the settings when a job is queued, and a 
   changeSettings(r.world.ctx, [QUEUE_SETTINGS], "queue", { attempts: 5 });
   assert.equal(r.task().maxAttempts, 5, "the next job is given what is in force");
   assert.equal(r.queue.get(first.id)?.maxAttempts, 3, "the first keeps what it was given");
-  assert.deepEqual(r.queue.limits(), { attempts: 5, leaseMinutes: 30, backoffMinutes: [1, 5, 15, 60] }, "limits() gives what is in force");
+  assert.deepEqual(r.queue.limits(), { attempts: 5, leaseMinutes: 30, backoffMinutes: [1, 5, 15, 60], batchMax: 4 }, "limits() gives what is in force");
 });
 
 test("a job with a onceKey is made once for ever (§6.2.11): while a job with the key is there, whatever it became, enqueue gives that job back and writes nothing", async (t) => {

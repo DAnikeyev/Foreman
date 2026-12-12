@@ -125,7 +125,7 @@ test("the backoff is read at each release, from the settings in force", (t) => {
   changeSettings(r.world.ctx, [QUEUE_SETTINGS], "queue", { backoffMinutes: [3] });
   assert.equal(round(), 3 * MINUTE);
   assert.equal(r.queue.get(job.id)?.attempts, 3, "and the job still has attempts left");
-  assert.deepEqual(r.queue.limits(), { attempts: 5, leaseMinutes: 30, backoffMinutes: [3] });
+  assert.deepEqual(r.queue.limits(), { attempts: 5, leaseMinutes: 30, backoffMinutes: [3], batchMax: 4 });
 });
 
 test("15. fail on a job that is not leased, and on an id nobody knows: the refusals of §6.2.13", async (t) => {

@@ -102,6 +102,7 @@ export function createQueue(ctx: Ctx, options?: QueueOptions): Queue {
       attempts: Number(section.attempts),
       leaseMinutes: Number(section.leaseMinutes),
       backoffMinutes: Array.isArray(backoff) ? backoff.map(Number) : [...DEFAULT_QUEUE_LIMITS.backoffMinutes],
+      batchMax: Number(section.batchMax),
     };
   };
 
@@ -235,21 +236,42 @@ export function createQueue(ctx: Ctx, options?: QueueOptions): Queue {
     return job.availableAt !== null && job.availableAt > at ? `it is queued until ${job.availableAt}` : null;
   }
 
-  function leaseNext(options: LeaseOptions): Job | null {
+  /** Steps 2 to 4 of a lease: the ready job that goes first by the rule, narrowed by the filter; undefined when there is none. */
+  function firstReady(options: LeaseOptions, at: string): Job | undefined {
+    // The oldest ready tick and the oldest ready task.
+    const ready = readyJobs(ledger, options.role, at).filter((job) => options.kind === undefined || job.kind === options.kind);
+    const tick = ready.filter((job) => job.kind === "tick").sort(servingOrder)[0];
+    const task = ready.filter((job) => job.kind === "task").sort(servingOrder)[0];
+    // The fairness rule: the kind leased last goes second. When nothing was ever leased, the tick goes first: it holds a run.
+    const last = lastKind(ledger);
+    const chosen = tick === undefined ? task : task === undefined ? tick : last === "tick" ? task : tick;
+    return chosen === undefined ? undefined : existing(ledger, chosen.id);
+  }
+
+  /** Up to `count` jobs in one transaction: each is the job a call of its own would take then, so the fairness rule holds inside a batch as it holds between calls. */
+  function leaseMany(options: LeaseOptions, count: number): Job[] {
     const worker = workerName(options.worker);
+    const most = limits().batchMax;
+    // Said before anything is ended or leased: a call that asks for too much changes nothing.
+    if (!Number.isInteger(count) || count < 1 || count > most) {
+      throw new Refusal(400, `one call leases 1 to ${most} jobs (queue.batchMax): this one asked for ${count}`);
+    }
     return core.commit(() => {
       const moment = momentOf(ctx);
       // 1. What ran out is ended first.
       endLeases(core, moment);
-      // 2 and 3. The oldest ready tick and the oldest ready task, narrowed by the filter.
-      const ready = readyJobs(ledger, options.role, moment.at).filter((job) => options.kind === undefined || job.kind === options.kind);
-      const tick = ready.filter((job) => job.kind === "tick").sort(servingOrder)[0];
-      const task = ready.filter((job) => job.kind === "task").sort(servingOrder)[0];
-      // 4. The fairness rule: the kind leased last goes second. When nothing was ever leased, the tick goes first: it holds a run.
-      const last = lastKind(ledger);
-      const chosen = tick === undefined ? task : task === undefined ? tick : last === "tick" ? task : tick;
-      return chosen === undefined ? null : leaseRow(core, existing(ledger, chosen.id), worker, moment);
+      const taken: Job[] = [];
+      while (taken.length < count) {
+        const chosen = firstReady(options, moment.at);
+        if (chosen === undefined) break;
+        taken.push(leaseRow(core, chosen, worker, moment));
+      }
+      return taken;
     });
+  }
+
+  function leaseNext(options: LeaseOptions): Job | null {
+    return leaseMany(options, 1)[0] ?? null;
   }
 
   function lease(id: string, worker: string): Job {
@@ -280,6 +302,7 @@ export function createQueue(ctx: Ctx, options?: QueueOptions): Queue {
     get: (id) => jobById(ledger, id),
     list,
     leaseNext,
+    leaseMany,
     lease,
     complete: acceptance.complete,
     fail: acceptance.fail,

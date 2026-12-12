@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execute, iso, loadCompany, query } from "../../src/core/index.ts";
 import type { HealthInput } from "../../src/health/index.ts";
+import { DEFAULT_QUEUE_LIMITS } from "../../src/jobs/index.ts";
 import type { Job } from "../../src/jobs/index.ts";
 import { codes, findingOf, IDLE, lostLease, MINUTE, noFinding, rig, SECOND } from "./helpers/rig.ts";
 
@@ -68,7 +69,7 @@ test("2. a ready job that waited half of idleMinutes: worker.overdue, a warning,
 
 test("only a job that is ready now is the oldest ready job: one still in a backoff, one parked, one with a worker and a to-do are not", (t) => {
   // A backoff of an hour, so that the job that failed stays out of the ready ones for the whole test.
-  const r = rig(t, { queue: { limits: () => ({ attempts: 3, leaseMinutes: 30, backoffMinutes: [60] }) } });
+  const r = rig(t, { queue: { limits: () => ({ ...DEFAULT_QUEUE_LIMITS, backoffMinutes: [60] }) } });
   const ready = r.task();
   const backoff = r.task();
   r.queue.lease(backoff.id, "ann");
@@ -184,7 +185,7 @@ test("6. a leased job whose lease ran out a minute ago: job.stuck", (t) => {
 test("of several jobs nobody sweeps, the one whose lease ran out first is named", (t) => {
   // Every lease ends what ran out first, so the two are taken at one moment: the second with a shorter lease.
   let minutes = 30;
-  const r = rig(t, { queue: { limits: () => ({ attempts: 3, leaseMinutes: minutes, backoffMinutes: [1] }) } });
+  const r = rig(t, { queue: { limits: () => ({ ...DEFAULT_QUEUE_LIMITS, leaseMinutes: minutes }) } });
   const first = r.task();
   r.queue.lease(first.id, "ann");
   minutes = 20;
@@ -240,7 +241,7 @@ test("21. an attempt that ended lease-expired in the last hour: job.lease-lost; 
   noFinding(r.assess(), "job.lease-lost");
 
   // The minutes are those of the lease the worker was given.
-  const s = rig(t, { queue: { limits: () => ({ attempts: 3, leaseMinutes: 5, backoffMinutes: [1] }) } });
+  const s = rig(t, { queue: { limits: () => ({ ...DEFAULT_QUEUE_LIMITS, leaseMinutes: 5 }) } });
   const { job: short } = lostLease(s, "ben");
   assert.equal(findingOf(s.assess(), "job.lease-lost").message, `${short.id} (${short.title}) lost its lease: ben took it and did not report in 5 min.`);
   assert.equal(findingOf(s.assess(), "job.lease-lost").fix, "Read the job in the drawer: ben may have died.");

@@ -14,7 +14,7 @@ import { codesOf, noModule, rig } from "./helpers/rig.ts";
 const DESK: SettingsSection = { id: "desk", title: "Desk", fields: [{ key: "depth", label: "Depth", type: "integer", min: 1, max: 5, default: 2 }] };
 const DEFAULTS: Settings = {
   transport: { id: "bridge" },
-  queue: { attempts: 3, leaseMinutes: 30, backoffMinutes: [1, 5, 15, 60] },
+  queue: { attempts: 3, leaseMinutes: 30, backoffMinutes: [1, 5, 15, 60], batchMax: 4 },
   worker: { maxJobs: 5, maxMinutes: 120, idleMinutes: 30 },
 };
 
@@ -34,7 +34,7 @@ test("15. settings lists the kernel's three sections in the order of §6.23 and 
   assert.equal(((await r.run("settings")).line.settings as Settings).queue.attempts, 4);
   assert.equal(r.queue.limits().attempts, 4);
   // A field of a list takes either shape (§6.23); the other fields stay.
-  assert.deepEqual(((await r.run("settings", "set", "queue", '{"backoffMinutes":"2, 10"}')).line.settings as Settings).queue, { attempts: 4, leaseMinutes: 30, backoffMinutes: [2, 10] });
+  assert.deepEqual(((await r.run("settings", "set", "queue", '{"backoffMinutes":"2, 10"}')).line.settings as Settings).queue, { ...DEFAULTS.queue, attempts: 4, backoffMinutes: [2, 10] });
   assert.deepEqual(((await r.run("settings", "set", "queue", '{"backoffMinutes":[3]}')).line.settings as Settings).queue.backoffMinutes, [3]);
   assert.deepEqual(((await r.run("settings", "set", "desk", '{"depth":5}')).line.settings as Settings).desk, { depth: 5 }, "a section of a module is changed as any other");
   // The words after the section are the fields: a shell that lost the quotes around them splits the JSON into words.
@@ -55,7 +55,7 @@ test("15. settings lists the kernel's three sections in the order of §6.23 and 
   // A field that is wrong is refused by its own message, with what to give.
   const cases: [section: string, json: string, error: string | RegExp][] = [
     ["queue", '{"attempts":99}', "settings queue.attempts: must be a whole number from 1 to 20 (got 99)"],
-    ["queue", '{"nope":1}', 'settings queue: unknown field "nope": the fields are attempts, leaseMinutes, backoffMinutes'],
+    ["queue", '{"nope":1}', 'settings queue: unknown field "nope": the fields are attempts, leaseMinutes, backoffMinutes, batchMax'],
     // What JSON says of a text that is not JSON is the machine's, and differs by its version: the rest of the line is the command's.
     ["queue", "attempts 4", /^the fields are not JSON \(.+\): give them as a JSON object, for example '\{ "attempts": 4 \}'\. settings set \{section\} \{json\}$/],
     ["queue", "[4]", "settings queue: must be a JSON object of its fields (got [4])"],

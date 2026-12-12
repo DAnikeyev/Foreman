@@ -139,7 +139,7 @@ test("11. the settings of the page change the queue: POST /api/settings/queue wi
   const before = body<{ job: Job }>(await served.post(`/api/jobs/${first.id}/lease`, { as: "ann" })).job;
   assert.equal(before.leaseUntil, iso(r.world.clock.now() + 30 * MINUTE));
 
-  assert.deepEqual(body<Settings>(await served.post("/api/settings/queue", { leaseMinutes: 7 })).settings.queue, { attempts: 3, leaseMinutes: 7, backoffMinutes: [1, 5, 15, 60] });
+  assert.deepEqual(body<Settings>(await served.post("/api/settings/queue", { leaseMinutes: 7 })).settings.queue, { attempts: 3, leaseMinutes: 7, backoffMinutes: [1, 5, 15, 60], batchMax: 4 });
   assert.equal(body<Settings>(await served.get("/api/settings")).settings.queue.leaseMinutes, 7, "the page shows it");
   assert.equal(app.queue.limits().leaseMinutes, 7, "and the queue reads it");
 
