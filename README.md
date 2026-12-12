@@ -94,6 +94,7 @@ To watch work happen again: turn a role's schedule on (`foreman timer on role:re
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — how the kernel is put together: the areas, the ledger, every state machine, every contract between areas, the route and command tables.
 - [`docs/COMPANY-GUIDE.md`](docs/COMPANY-GUIDE.md) — how to run a company: every config file with every field, prompts and their caps, the report protocol, timers, pipelines, transports, the console, modules.
+- [`docs/COMPARISON.md`](docs/COMPARISON.md) — Foreman beside six neighbours (MetaGPT, CrewAI, OpenAI's Symphony, Vibe Kanban, Temporal, LangGraph) on the same six questions, every row linked to its source, and what to adopt and to avoid.
 - [`examples/research-desk/README.md`](examples/research-desk/README.md) — the example company, file by file and field by field: what it does and why each value is what it is.
 
 ## Development
