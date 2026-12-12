@@ -37,10 +37,11 @@ const SAID_CHARS = 200;
 const FILE = "company/config/company.json";
 /**
  * What the system says when the command as the company writes it cannot be started on this machine —
- * its program is not there as the command names it, or it may not be run — against what it says when
- * the machine had no room for one more process at that moment, which is no fault of the command's.
+ * its program is not there as the command names it, may not be run, or is no program a machine runs —
+ * against what it says when the machine had no room for one more process at that moment, which is no
+ * fault of the command's.
  */
-const OF_THE_COMMAND: readonly string[] = ["ENOENT", "EACCES", "ENOTDIR", "ELOOP", "ENAMETOOLONG"];
+const OF_THE_COMMAND: readonly string[] = ["ENOENT", "EACCES", "ENOTDIR", "ELOOP", "ENAMETOOLONG", "ENOEXEC"];
 
 /** What an error says, cut to `most` characters. */
 function saidOf(error: unknown, most: number): string {

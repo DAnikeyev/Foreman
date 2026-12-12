@@ -102,7 +102,11 @@ test("a command that cannot be started is said by the wake itself, and nothing i
   spawn.onSpawn = (start) => start.child.never(Object.assign(new Error("spawn wake.mjs EAGAIN"), { code: "EAGAIN" }));
   const error = await rejection(() => wake(job.id), "wake.failed", "the wake command could not be started: spawn wake.mjs EAGAIN");
   assert.ok(error instanceof ForemanError);
-  assert.deepEqual([r.kinds().slice(before.length), r.queue.get(job.id)?.status, spawn.starts.length], [[], "queued", 2]);
+
+  // A file that is no program a machine runs is the command's fault, as a program that is not there is.
+  spawn.onSpawn = (start) => start.child.never(Object.assign(new Error("spawn wake.mjs ENOEXEC"), { code: "ENOEXEC" }));
+  await rejection(() => wake(job.id), "config.invalid", `${AT}commands.wake: the program could not be started: spawn wake.mjs ENOEXEC. It is not there as the command names it, or it may not be run`);
+  assert.deepEqual([r.kinds().slice(before.length), r.queue.get(job.id)?.status, spawn.starts.length], [[], "queued", 3]);
 
   // And when the call itself throws.
   const thrown = wakeWorkerOf(r.world.ctx, {
