@@ -8,7 +8,7 @@ export { openLedger, tx, query, queryOne, execute } from "./ledger.ts";
 export { nextId } from "./ids.ts";
 export { addEvent, getEvent, recentEvents, eventsBefore, eventsAfter, EVENT_KINDS } from "./events.ts";
 export { readSettings, changeSettings } from "./settings.ts";
-export { companyPaths, isPlainRelative, inside, toRelative, samePath } from "./paths.ts";
+export { companyPaths, isPlainRelative, inside, toRelative, samePath, sameRoot } from "./paths.ts";
 export { readJsonFile, isRecord, fillCommand, NAME, VERSION } from "./config.ts";
 export { loadCompany } from "./company.ts";
 export { MIGRATIONS } from "./migrations.ts";

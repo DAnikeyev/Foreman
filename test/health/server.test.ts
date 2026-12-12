@@ -2,7 +2,8 @@
 // answered, or another did. Nothing here asks a port: health is given what answered.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { sep } from "node:path";
+import { rmSync, symlinkSync } from "node:fs";
+import { relative, resolve, sep } from "node:path";
 import { iso } from "../../src/core/index.ts";
 import { serverFinding } from "../../src/health/index.ts";
 import { rig } from "./helpers/rig.ts";
@@ -68,4 +69,23 @@ test("a folder spelled in another case is this company on a system that ignores 
   const ignoresCase = process.platform === "win32" || process.platform === "darwin";
   if (ignoresCase) assert.equal(finding, null);
   else assert.deepEqual(finding, taken(8787, `Foreman of another company (${spelled})`));
+});
+
+test("a root that is not absolute is another program's answer, whoever's folder it would name from here; a link to the company's folder is this company's (§6.20, §6.21)", (t) => {
+  const ctx = rig(t).world.ctx;
+  // From the folder the command runs in, this relative path is the company's folder exactly.
+  const relativeRoot = relative(process.cwd(), ctx.root);
+  assert.equal(resolve(relativeRoot), resolve(ctx.root), "the test's own check");
+  for (const said of [relativeRoot, ".", "..", "company"]) {
+    assert.deepEqual(serverFinding(ctx, 8787, answerOf(said)), taken(8787, "another program"), JSON.stringify(said));
+  }
+
+  // A link to the company's folder names it, as the disk names it; a link beside it is another company's.
+  const link = `${ctx.root}-link`;
+  symlinkSync(ctx.root, link, process.platform === "win32" ? "junction" : "dir");
+  t.after(() => rmSync(link, { recursive: true, force: true }));
+  assert.equal(serverFinding(ctx, 8787, answerOf(link)), null);
+  assert.deepEqual(serverFinding(ctx, 8787, answerOf(`${link}-desk`)), taken(8787, `Foreman of another company (${link}-desk)`));
+  // A root that is absolute and is nowhere is nobody's: another company's by its name, and not an error of the probe.
+  assert.deepEqual(serverFinding(ctx, 8787, answerOf(`${ctx.root}-nowhere`)), taken(8787, `Foreman of another company (${ctx.root}-nowhere)`));
 });

@@ -8,9 +8,9 @@
 
 import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 import type { LaunchResult } from "../cli/index.ts";
-import { ForemanError, isRecord, iso, query, samePath, toRelative } from "../core/index.ts";
+import { ForemanError, isRecord, iso, query, sameRoot, toRelative } from "../core/index.ts";
 import type { Ctx } from "../core/index.ts";
 import { getRun, stagesOf } from "../pipeline/index.ts";
 import { readServerFile, removeServerFile } from "./server-file.ts";
@@ -100,8 +100,8 @@ function whoAnswered(answer: unknown, root: string): Answered {
   if (answer === null) return { side: "nothing" };
   if (!isRecord(answer) || answer.ok !== true || !isRecord(answer.app) || typeof answer.app.root !== "string" || answer.app.root === "") return { side: "program" };
   const other = answer.app.root;
-  // The same folder, as the disk names it: the server of this company.
-  if (!samePath(resolve(other), resolve(root))) return { side: "company", root: other };
+  // The same folder, as the disk names both; a root that is not absolute is another program's answer.
+  if (!sameRoot(other, root)) return isAbsolute(other) ? { side: "company", root: other } : { side: "program" };
   const pid = answer.app.pid;
   return { side: "mine", pid: typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : null };
 }
