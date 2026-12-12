@@ -64,12 +64,12 @@ test("5. two processes open one new file at once: the migration is applied once,
   const answers = await Promise.all(Array.from({ length: 6 }, () => run(OPENER, env)));
   for (const [index, answer] of answers.entries()) {
     assert.equal(answer.err, "", `child ${index} wrote nothing to stderr`);
-    assert.deepEqual(JSON.parse(answer.out), { ok: true, version: 1, tables: TABLES.length }, `child ${index} opened the ledger`);
+    assert.deepEqual(JSON.parse(answer.out), { ok: true, version: 2, tables: TABLES.length }, `child ${index} opened the ledger`);
   }
   // The migration creates its tables without "IF NOT EXISTS": had it run a second time, that run would
   // have failed on its first statement, and the child of that run would not have said ok.
   const ledger = openLedger(file);
-  assert.equal(ledger.schemaVersion, 1);
+  assert.equal(ledger.schemaVersion, 2);
   assert.deepEqual(
     query(ledger, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map((row) => row.name),
     TABLES,

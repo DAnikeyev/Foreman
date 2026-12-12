@@ -37,6 +37,7 @@ test("an attempt that ended well: one row with the job's kind, role, worker and 
       wallMs: 2 * MINUTE,
       outcome: "done",
       error: null,
+      reported: null,
     },
   ]);
 });
@@ -98,6 +99,7 @@ test("an attempt that runs: no end and no time yet, and the outcome running", (t
       wallMs: null,
       outcome: "running",
       error: null,
+      reported: null,
     },
   ]);
 });

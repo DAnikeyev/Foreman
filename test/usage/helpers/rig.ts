@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import type { TestContext } from "node:test";
 import { execute, iso, nextId, tx } from "../../../src/core/index.ts";
 import { createQueue } from "../../../src/jobs/index.ts";
-import type { AttemptOutcome, EnqueueInput, Job, Queue, TodoInput } from "../../../src/jobs/index.ts";
+import type { AttemptOutcome, EnqueueInput, Job, Queue, ReportedUsage, TodoInput } from "../../../src/jobs/index.ts";
 import type { UsageGroup, UsageRow } from "../../../src/usage/index.ts";
 import { makeWorld } from "../../core/helpers/world.ts";
 import type { World, WorldOptions } from "../../core/helpers/world.ts";
@@ -35,15 +35,20 @@ export function dayOf(ms: number): string {
 /** Every outcome, at zero: the shape a count has, whichever of them the rows hold. */
 const NO_OUTCOME = { running: 0, done: 0, failed: 0, "lease-expired": 0, cancelled: 0 };
 
+/** What the workers reported of nothing: a count that nobody gave is null, and never a zero. */
+export const NO_REPORT = { attempts: 0, inputTokens: 0, outputTokens: 0, cachedTokens: null, reasoningTokens: null, costUsd: null };
+
 /** A summary of nothing: every count at zero, and no group. */
 export const NOTHING = {
   attempts: 0,
   promptChars: 0,
   wallMs: 0,
   byOutcome: NO_OUTCOME,
+  reported: NO_REPORT,
   byRole: [],
   byWorker: [],
   byDay: [],
+  byModel: [],
 };
 
 /** What a sum holds, added up by hand: the area's sums are checked against this, and never against themselves. */
@@ -52,28 +57,41 @@ export interface Counted {
   promptChars: number;
   wallMs: number;
   byOutcome: Record<string, number>;
+  reported: { attempts: number; inputTokens: number; outputTokens: number; cachedTokens: number | null; reasoningTokens: number | null; costUsd: number | null };
+}
+
+/** Adds what was reported up by hand: apart from the characters and the time, and a count nobody gave stays null. */
+function countReports(target: Counted["reported"], reported: { attempts: number; inputTokens: number; outputTokens: number; cachedTokens: number | null; reasoningTokens: number | null; costUsd: number | null }): void {
+  target.attempts += reported.attempts;
+  target.inputTokens += reported.inputTokens;
+  target.outputTokens += reported.outputTokens;
+  for (const field of ["cachedTokens", "reasoningTokens", "costUsd"] as const) {
+    if (reported[field] !== null) target[field] = (target[field] ?? 0) + reported[field];
+  }
 }
 
 /** Adds rows up by hand. */
 export function fold(rows: readonly UsageRow[]): Counted {
-  const counted: Counted = { attempts: 0, promptChars: 0, wallMs: 0, byOutcome: { ...NO_OUTCOME } };
+  const counted: Counted = { attempts: 0, promptChars: 0, wallMs: 0, byOutcome: { ...NO_OUTCOME }, reported: { ...NO_REPORT } };
   for (const row of rows) {
     counted.attempts += 1;
     counted.promptChars += row.promptChars ?? 0;
     counted.wallMs += row.wallMs ?? 0;
     counted.byOutcome[row.outcome] = (counted.byOutcome[row.outcome] ?? 0) + 1;
+    if (row.reported !== null) countReports(counted.reported, { attempts: 1, ...row.reported });
   }
   return counted;
 }
 
 /** Adds the sums of groups up by hand: a breakdown must add up to what it breaks down. */
 export function addUp(groups: readonly UsageGroup[]): Counted {
-  const counted: Counted = { attempts: 0, promptChars: 0, wallMs: 0, byOutcome: { ...NO_OUTCOME } };
+  const counted: Counted = { attempts: 0, promptChars: 0, wallMs: 0, byOutcome: { ...NO_OUTCOME }, reported: { ...NO_REPORT } };
   for (const group of groups) {
     counted.attempts += group.attempts;
     counted.promptChars += group.promptChars;
     counted.wallMs += group.wallMs;
     for (const [outcome, count] of Object.entries(group.byOutcome)) counted.byOutcome[outcome] = (counted.byOutcome[outcome] ?? 0) + count;
+    countReports(counted.reported, group.reported);
   }
   return counted;
 }
@@ -102,6 +120,8 @@ export interface SeededAttempt {
   outcome?: AttemptOutcome;
   wallMs?: number | null;
   error?: string | null;
+  /** What its worker reported; null unless given. */
+  reported?: ReportedUsage;
 }
 
 export interface Rig {
@@ -121,8 +141,8 @@ export interface Rig {
   write(job: Job, text?: string): void;
   /** A worker takes the job now: the attempt starts at the moment of the clock. */
   take(job: Job, worker?: string): Job;
-  /** A worker reports the job well: its report is written, and the queue accepts it. */
-  done(job: Job): Promise<Job>;
+  /** A worker reports the job well: its report is written, and the queue accepts it, with what the worker reports of its usage when it reports one. */
+  done(job: Job, reported?: ReportedUsage): Promise<Job>;
   /** A worker reports that the work cannot be done. */
   fails(job: Job, reason?: string): Job;
   /** Writes a job and its attempts by hand, numbered from 1. */
@@ -182,9 +202,9 @@ export function rig(t: TestContext, options?: RigOptions): Rig {
     todo: (overrides) => queue.openTodo({ title: "A to-do", origin: "operator", ...overrides }),
     write,
     take: (job, worker = ANN) => queue.lease(job.id, worker),
-    done: async (job) => {
+    done: async (job, reported) => {
       write(job);
-      return queue.complete(job.id, report(job));
+      return queue.complete(job.id, report(job), reported);
     },
     fails: (job, reason = "the work cannot be done") => queue.fail(job.id, reason),
     seed: (job, attempts) => {
@@ -197,7 +217,7 @@ export function rig(t: TestContext, options?: RigOptions): Rig {
         );
         attempts.forEach((one, index) => {
           const endedAt = one.endedAt === undefined ? null : iso(one.endedAt);
-          execute(world.ctx.ledger, "INSERT INTO job_attempts (jobId, attempt, worker, startedAt, endedAt, wallMs, outcome, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
+          execute(world.ctx.ledger, "INSERT INTO job_attempts (jobId, attempt, worker, startedAt, endedAt, wallMs, outcome, error, reported) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
             job.id,
             index + 1,
             one.worker,
@@ -206,6 +226,7 @@ export function rig(t: TestContext, options?: RigOptions): Rig {
             endedAt === null ? null : (one.wallMs ?? (one.endedAt as number) - one.startedAt),
             one.outcome ?? (endedAt === null ? "running" : "done"),
             one.error ?? null,
+            one.reported === undefined ? null : JSON.stringify(one.reported),
           ]);
         });
       });

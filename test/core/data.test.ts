@@ -17,9 +17,11 @@ function sqlBlock(after: string): string[] {
   return lines.slice(open + 1, close);
 }
 
-test("MIGRATIONS[0].sql is the SQL block of §6.1, blank line for blank line", () => {
-  assert.deepEqual(MIGRATIONS[0].sql.split("\n"), sqlBlock("**Migration 1.**"));
-  assert.equal(MIGRATIONS[0].version, 1);
+test("the SQL of every migration is the SQL block of §6.1 that has its number, blank line for blank line", () => {
+  MIGRATIONS.forEach((migration, index) => {
+    assert.deepEqual(migration.sql.split("\n"), sqlBlock(`**Migration ${index + 1}.**`), migration.name);
+    assert.equal(migration.version, index + 1);
+  });
 });
 
 test("EVENT_KINDS is the table of §6.24, kind for kind, in its order", () => {

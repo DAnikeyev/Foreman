@@ -191,7 +191,7 @@ test("26. POST /api/jobs/{id}/done on a task with a body without ok: 400 with th
     [{ ok: false }, "POST /api/jobs/{id}/done: error must be text (got undefined)"],
     [{ ok: "yes", file: "company/reports/writer/x.md" }, 'POST /api/jobs/{id}/done: ok must be true or false (got "yes")'],
     [{ ok: null }, "POST /api/jobs/{id}/done: ok must be true or false (got null)"],
-    [{ note: "Done", extra: 1 }, 'POST /api/jobs/{id}/done: unknown field "extra": the fields are ok, file, error, note'],
+    [{ note: "Done", extra: 1 }, 'POST /api/jobs/{id}/done: unknown field "extra": the fields are ok, file, error, note, usage'],
     [{ ok: true, file: 4 }, "POST /api/jobs/{id}/done: file must be text (got 4)"],
   ] as const) {
     const refused = await r.post(`/api/jobs/${taskJob.id}/done`, body);

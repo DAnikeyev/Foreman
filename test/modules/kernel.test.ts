@@ -10,6 +10,7 @@ import type { TestContext } from "node:test";
 import { configError } from "../core/helpers/check.ts";
 import { nextId } from "../../src/core/index.ts";
 import type { DrawerCard, MainCard } from "../../src/http/index.ts";
+import type { ReportedUsage } from "../../src/jobs/index.ts";
 import { KERNEL_STATE_KEYS } from "../../src/http/index.ts";
 import { createModuleRegistry, KERNEL_MODULES, raw } from "../../src/modules/index.ts";
 import type { Module, RegistryTargets } from "../../src/modules/index.ts";
@@ -185,6 +186,11 @@ test("13. every kernel main card renders on an empty company without throwing, a
   assert.match(card("usage").text, /The last 7 days: 0 attempt\(s\)/);
   assert.match(card("usage").text, /No role made an attempt that ended\./);
   assert.match(card("usage").text, /No worker made an attempt that ended\./);
+  // Nothing was reported either: said apart, in its own lines.
+  assert.match(card("usage").text, /No attempt reported a usage./);
+  assert.match(card("usage").text, /No role reported a usage./);
+  assert.match(card("usage").text, /No worker reported a usage./);
+  assert.match(card("usage").text, /No model reported a usage./);
   assert.deepEqual(elements(rendered.events as string, "li").length, state.events.length);
   if (state.events.length === 0) assert.equal(card("events").text, "Nothing is in the log yet.");
   assert.deepEqual(card("settings").forms.map((one) => one.attrs["data-post"]), ["/api/settings/transport", "/api/settings/queue", "/api/settings/worker"]);
@@ -308,4 +314,54 @@ test("17. no kernel card has an inline style=, an on…= attribute or a <script>
     ["event", String(noted.id)],
   ];
   for (const [kind, id] of drawers) assert.deepEqual(forbidden((r.drawer(kind, id) as { html: string }).html), [], `drawer ${kind}`);
+});
+
+test("the Usage card draws what was measured and what the workers reported apart — in all, by role, by worker and by model — and a count nobody gave as a dash", async (t) => {
+  const r = await rig(t);
+  const reported = async (file: string, worker: string, usage?: ReportedUsage): Promise<void> => {
+    const job = r.queue.enqueue({
+      id: nextId(r.ctx, "job"),
+      kind: "task",
+      role: "writer",
+      title: `Writes ${file}`,
+      prompt: "Write the file.",
+      task: ["Write the file."],
+      writes: [{ path: file, shape: "Whatever is asked" }],
+      origin: "operator",
+    });
+    mkdirSync(dirname(join(r.world.root, file)), { recursive: true });
+    writeFileSync(join(r.world.root, file), "kept");
+    r.queue.lease(job.id, worker);
+    await r.queue.complete(job.id, file, usage);
+  };
+  await reported("company/a.md", "ann", { model: "m-1", inputTokens: 12000, cachedTokens: 9000, outputTokens: 800, reasoningTokens: null, costUsd: 0.04 });
+  await reported("company/b.md", "ann", { model: "m-2", inputTokens: 100, cachedTokens: null, outputTokens: 10, reasoningTokens: 5, costUsd: null });
+  await reported("company/c.md", "bob");
+  const usage = r.render().usage as string;
+  wholesome("usage", usage);
+
+  // Three attempts were made and two reported: the card says each on its own line.
+  assert.match(usage, /The last 7 days: 3 attempt\(s\)/);
+  assert.match(
+    usage,
+    /2 attempt\(s\) reported a usage: 12100 input tokens; of which cached 9000; 810 output tokens; reasoning 5; cost \$0\.04\. A number a worker gave, and not one the kernel measured\./,
+  );
+  const tables = elements(usage, "table").map((one) => rows(one.inner));
+  // Measured, by role and by worker; reported, by role, by worker and by model.
+  assert.deepEqual(tables.map((one) => one[0]), [
+    ["role", "Attempts", "Prompt characters", "Wall time"],
+    ["worker", "Attempts", "Prompt characters", "Wall time"],
+    ["role", "Attempts reporting", "Input tokens", "Of which cached", "Output tokens", "Cost (USD)"],
+    ["worker", "Attempts reporting", "Input tokens", "Of which cached", "Output tokens", "Cost (USD)"],
+    ["model", "Attempts reporting", "Input tokens", "Of which cached", "Output tokens", "Cost (USD)"],
+  ]);
+  // The measured tables count every attempt, reported or not; the reported tables only those that reported.
+  assert.deepEqual(tables[1].slice(1).map((row) => [row[0], row[1]]), [["ann", "2"], ["bob", "1"]]);
+  assert.deepEqual(tables[2].slice(1), [["writer", "2", "12100", "9000", "810", "0.04"]]);
+  assert.deepEqual(tables[3].slice(1), [["ann", "2", "12100", "9000", "810", "0.04"]]);
+  // A count nobody gave is a dash, and never a zero.
+  assert.deepEqual(tables[4].slice(1), [
+    ["m-1", "1", "12000", "9000", "800", "0.04"],
+    ["m-2", "1", "100", "—", "10", "—"],
+  ]);
 });

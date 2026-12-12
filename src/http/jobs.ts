@@ -1,8 +1,9 @@
 // The rows of §6.16 that change the queue: take a job, report one, cancel, park, retry, a task, a
 // to-do, and Run now. The page and a worker's session go through the same door as the command line:
 // each row calls the one function that the command of its row calls.
-import { Refusal } from "../core/index.ts";
-import type { Job, JobHandout } from "../jobs/index.ts";
+import { isRecord, Refusal } from "../core/index.ts";
+import type { Job, JobHandout, ReportedUsage } from "../jobs/index.ts";
+import { reportedUsage } from "../jobs/index.ts";
 import { createTask } from "../roles/index.ts";
 import { mayText, only, shown, text, worker } from "./handlers.ts";
 import type { Row } from "./handlers.ts";
@@ -15,6 +16,23 @@ const at = (path: string): string => `POST ${path}`;
 function handout(job: Job): JobHandout {
   const { result: _result, ...given } = job;
   return given;
+}
+
+/**
+ * What the harness counted, as the body gives it (§6.11): the JSON itself, checked as `--usage` checks
+ * it. The path of a file is the command line's road alone. Throws HttpError (400).
+ */
+function usageOf(body: Record<string, unknown>, where: string): ReportedUsage | undefined {
+  if (body.usage === undefined) return undefined;
+  if (!isRecord(body.usage)) {
+    throw new HttpError(400, `${where}: the usage must be a JSON object with model, inputTokens and outputTokens; it may hold cachedTokens, reasoningTokens and costUsd`);
+  }
+  try {
+    return reportedUsage(body.usage);
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+    throw new HttpError(400, `${where}: ${error.message}`);
+  }
 }
 
 export const QUEUE: Row[] = [
@@ -55,13 +73,15 @@ export const QUEUE: Row[] = [
   {
     method: "POST",
     path: "/api/jobs/{id}/done",
-    body: "{ ok: true, file: string }, { ok: false, error: string }, or, for a to-do, { note?: string }",
+    body: "{ ok: true, file: string, usage?: object }, { ok: false, error: string }, or, for a to-do, { note?: string }",
     response: "{ job }",
     token: true,
     handle: async ({ deps, body, params }) => {
       const where = at("/api/jobs/{id}/done");
-      only(body, ["ok", "file", "error", "note"], where);
+      only(body, ["ok", "file", "error", "note", "usage"], where);
       const id = params.id;
+      // A usage goes with a report that is accepted, as `--usage` goes with `--ok` alone (§6.11).
+      if (body.usage !== undefined && body.ok !== true) throw new HttpError(400, `${where}: usage goes with ok true alone`);
       if (!("ok" in body)) {
         // A to-do is ended with a note alone. A tick or a task is reported, and a body without ok is refused before anything is done (§6.16).
         const job = deps.queue.get(id);
@@ -69,7 +89,7 @@ export const QUEUE: Row[] = [
         if (job.kind !== "todo") throw new HttpError(400, `${id} is ${job.kind}, not a to-do: give ok and a file, or ok false and the error`);
         return { job: deps.queue.finishTodo(id, mayText(body, "note", where)) };
       }
-      if (body.ok === true) return { job: await deps.queue.complete(id, text(body, "file", where)) };
+      if (body.ok === true) return { job: await deps.queue.complete(id, text(body, "file", where), usageOf(body, where)) };
       if (body.ok === false) return { job: deps.queue.fail(id, text(body, "error", where)) };
       throw new HttpError(400, `${where}: ok must be true or false (got ${shown(body.ok)})`);
     },

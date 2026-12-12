@@ -32,8 +32,8 @@ const ENTRIES: CommandDef[] = [
     // The two rows of the table are one command: a report is one of the two.
     name: "tick done",
     positional: ["{id}"],
-    flags: ["--ok {file}", "--fail {reason}"],
-    about: "Reports the job: --ok with a file the job names, which is checked before the job is accepted, or --fail with the reason, which gives the job a new attempt.",
+    flags: ["--ok {file}", "--fail {reason}", "--usage {json}"],
+    about: "Reports the job: --ok with a file the job names, which is checked before the job is accepted, or --fail with the reason, which gives the job a new attempt. With --ok, --usage may give what the harness counted, as JSON or as the path of a file that holds it.",
   }),
   entry({
     name: "worker",

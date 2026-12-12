@@ -18,9 +18,12 @@ import type { WakeWorker, WorkerView, WokeOptions } from "../../src/transports/i
 import { usageSummary } from "../../src/usage/index.ts";
 import type { UsageSummary } from "../../src/usage/index.ts";
 import type { Answer } from "../core/helpers/request.ts";
-import { answer, HEALTH, rig } from "./helpers/rig.ts";
+import { answer, failure, HEALTH, rig } from "./helpers/rig.ts";
 import { failedRun, leased, queuedRun, registerTimers, reportPath, scheduleOf, task, todo, waitingRun, writeReport } from "./helpers/rows.ts";
 import { stream } from "./helpers/stream.ts";
+
+/** What a harness counted, as a worker gives it with its report (§6.11). */
+const USAGE = { model: "m-1", inputTokens: 12000, cachedTokens: 9000, outputTokens: 800, reasoningTokens: 0, costUsd: 0.04 };
 
 /** The keys the response column of §6.16 names: the first group in braces, when it is a list. `{…state document}`, `{…health}` and `{}` name none. */
 function keysOf(response: string): string[] {
@@ -174,10 +177,34 @@ test("13. every route of the table: its status and the shape of its answer, with
   });
   ask("POST /api/jobs/{id}/done", () => r.post(`/api/jobs/${forNext.id}/done`, { ok: true, file: reportPath(forNext) }), async (value) => {
     assert.deepEqual([(value.job as Job).status, (value.job as Job).result?.file], ["done", reportPath(forNext)]);
+    // What the harness counted goes in the body as the JSON itself (§6.11), checked as `--usage` checks it: what is refused is refused before anything is done, and spends no attempt.
+    const where = "POST /api/jobs/{id}/done";
+    const refusals: [unknown, string][] = [
+      [{ ok: false, error: "Not today", usage: USAGE }, `${where}: usage goes with ok true alone`],
+      [{ ok: true, file: reportPath(held), usage: { model: "m-1" } }, `${where}: the usage needs inputTokens: a whole number, 0 or more`],
+      [{ ok: true, file: reportPath(held), usage: [1, 2] }, `${where}: the usage must be a JSON object with model, inputTokens and outputTokens; it may hold cachedTokens, reasoningTokens and costUsd`],
+    ];
+    for (const [body, error] of refusals) {
+      const refused = await r.post(`/api/jobs/${held.id}/done`, body);
+      assert.deepEqual([refused.status, failure(refused)], [400, { ok: false, error }]);
+    }
+    assert.deepEqual([r.queue.get(held.id)?.status, r.queue.get(held.id)?.attempts], ["leased", 1], "the job is as it was");
+    // With the note of a to-do it is refused the same way, and the to-do stays open.
+    const onTodo = await r.post(`/api/jobs/${gate.id}/done`, { note: "Read it", usage: USAGE });
+    assert.deepEqual([onTodo.status, failure(onTodo)], [400, { ok: false, error: `${where}: usage goes with ok true alone` }]);
+    assert.equal(r.queue.get(gate.id)?.status, "open");
     const failed = answer<{ job: Job }>(await r.post(`/api/jobs/${held.id}/done`, { ok: false, error: "Not today" }));
     assert.deepEqual([failed.job.status, failed.job.attempts, failed.job.error], ["queued", 1, "after 1 attempt: Not today"]);
     const noted = answer<{ job: Job }>(await r.post(`/api/jobs/${gate.id}/done`, { note: "Read it" }));
     assert.deepEqual([noted.job.status, noted.job.note], ["done", "Read it"]);
+    // Given well, it stands on the row of the attempt and is summed on its own.
+    const counted = leased(r, "Done with a usage", "ann");
+    const said = answer<{ job: Job }>(await r.post(`/api/jobs/${counted.id}/done`, { ok: true, file: writeReport(r, counted), usage: USAGE }));
+    assert.equal(said.job.status, "done");
+    const usage = answer<{ usage: UsageSummary }>(await r.get("/api/usage"));
+    assert.deepEqual(usage.usage.reported, { attempts: 1, inputTokens: 12000, outputTokens: 800, cachedTokens: 9000, reasoningTokens: 0, costUsd: 0.04 });
+    assert.deepEqual(usage.usage.byModel, [{ model: "m-1", attempts: 1, inputTokens: 12000, outputTokens: 800, cachedTokens: 9000, reasoningTokens: 0, costUsd: 0.04 }]);
+    assert.deepEqual(usage.usage.byRole.map((one) => one.reported.attempts), [1]);
   });
   // A job a worker holds is not the operator's to stop: the cancel is asked for, and ends at the report.
   ask("POST /api/jobs/{id}/cancel", () => r.post(`/api/jobs/${forLease.id}/cancel`, {}), (value) => assert.deepEqual([(value.job as Job).status, (value.job as Job).cancelRequested], ["leased", true]));

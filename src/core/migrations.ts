@@ -140,7 +140,13 @@ CREATE TABLE workers (
   stopRequested     INTEGER NOT NULL DEFAULT 0
 );`;
 
+/** Version 2: what a worker reports of its usage with its report, on the row of its attempt and apart from what was measured (§6.11). */
+const VERSION_2 = `PRAGMA user_version = 2;
+
+ALTER TABLE job_attempts ADD COLUMN reported TEXT;`;
+
 /** The migrations, version 1 first (§6.1). */
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "the tables of version 0", sql: VERSION_1 },
+  { version: 2, name: "the usage a worker reports", sql: VERSION_2 },
 ];
