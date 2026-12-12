@@ -11,9 +11,9 @@ export interface TransportState {
 /** What a child looks like to a transport: node:child_process `ChildProcess` is one, and so is a test's fake. */
 export interface SpawnedChild {
   readonly pid: number | null;
-  /** Resolves when the child is gone. `code` is null when it was stopped. */
+  /** Resolves when the child is gone — and, where a stop left behind what the child started, when that is ended too. `code` is null when it was stopped. */
   readonly exited: Promise<{ code: number | null }>;
-  /** Stops it by its handle. */
+  /** Stops it, with everything it started of its own (§6.12). */
   kill(): void;
 }
 
@@ -49,7 +49,7 @@ export interface TransportDeps {
 export interface TransportHandle {
   readonly id: string;
   state(): TransportState;
-  /** Stops every child by its handle, ends its attempt, and resolves when none is left. */
+  /** Stops every child, with everything each started, ends its attempt, and resolves when none is left. */
   stop(): Promise<void>;
 }
 
