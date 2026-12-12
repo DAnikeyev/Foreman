@@ -23,9 +23,11 @@ test("12. the stream: hello at once; one change after handle.changed(); one afte
   const head = await page.head();
   assert.equal(head.status, 200);
   assert.equal(head.headers["content-type"], "text/event-stream; charset=utf-8");
-  // At once, and in the shape the page's `EventSource` reads.
+  // At once, and in the shape the page's `EventSource` reads. The first frame is read as the first frame: a ping
+  // may stand right behind it — under a load it comes before this line does — and is another frame.
   await until(() => page.events().length === 1, "hello");
-  assert.equal(page.text(), `event: hello\ndata: {"now":"${r.at()}"}\n\n`);
+  const hello = `event: hello\ndata: {"now":"${r.at()}"}\n\n`;
+  assert.ok(page.text().startsWith(hello), `the stream opens with hello, and it said: ${JSON.stringify(page.text())}`);
   assert.equal(r.handle.pages(), 1);
 
   // Nothing changed: looks go by and say nothing.
