@@ -953,6 +953,8 @@ One object with one field, `transports`: an object from an id (`^[a-z][a-z0-9-]*
 
 A `.cmd` or `.bat` program needs a shell and is refused: `company/config/transports.json: transports.{id}.command: a .cmd or .bat program needs a shell, which Foreman never uses: start it with "{node}" and the script it runs`.
 
+**A secret.** The `env` of a transport and the wake command (§6.12) give a child nothing that must stay secret. A value from a store of the machine to the environment of a worker, by name and written nowhere, is designed in `docs/KEEPER.md`; nothing of it is built.
+
 #### 6.5.7 `instructions.md`
 
 The standing instructions. The file belongs to the operator alone: no task, no charter and no prompt may tell a role to write it, and the code keeps it so: no job names the file among those it writes (§6.5.4, §6.2.13). When it exists, every prompt of a role names it and says that it stands over the task where the two differ (§6.6).
@@ -4350,6 +4352,7 @@ This area has no declarations and no exports.
 | `docs/FAN-OUT.md` | What a fan-out costs, the rule to decide it by, and the design of the reading task on the queue: a design, of which nothing is built |
 | `docs/TRIGGERS.md` | What may start work beyond a timer, a hand and the work itself — a message, a change under the root, a rule on the event log, a condition on a timer —, all through one door: a design, of which nothing is built |
 | `docs/FALLBACK.md` | What happens when something goes wrong: the classes of a failure and what each costs an attempt, a transport broken or spent, a worktree a job, the ledger checked and brought back: a design, of which nothing is built |
+| `docs/KEEPER.md` | A credential by name, and nowhere else: a value from a store of the machine to the environment of a worker alone — the rule, the findings, the stores of the three systems and what each costs: a design, of which nothing is built |
 
 **The quick start** in `README.md` is what a newcomer runs alone in five minutes, each step one command, and each command was run before it was written there: install from a clone (`npm install`, `npm run build`, and the command on the path with `npm link`, or `node dist/cli/main.js`), a copy of `examples/research-desk`, `foreman doctor`, the example's fake transport in force before the server starts, `foreman start`, `foreman run start` with the run waiting at the gate, `foreman run continue`, `foreman stop`. It says in one line what the process never does (§1.1), and it names the example folder.
 
