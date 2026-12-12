@@ -31,7 +31,7 @@ function givenRoot(r: Rig, from: number): void {
   assert.deepEqual(made.map((one) => one.which), FIVE);
   for (const call of made) {
     assert.equal(isAbsolute(call.root), true, `${call.which} was given an absolute root: ${call.root}`);
-    assert.equal(realpathSync(call.root), r.root, `${call.which} was given the root of the company`);
+    assert.equal(realpathSync.native(call.root), r.root, `${call.which} was given the root of the company`);
   }
 }
 

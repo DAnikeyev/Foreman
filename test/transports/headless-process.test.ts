@@ -43,7 +43,7 @@ test("29. a transport whose deps have no spawn starts its children with node:chi
   assert.equal(said.length, 1);
   assert.deepEqual([said[0]?.ok, said[0]?.promptFile, said[0]?.file, said[0]?.exit], [true, promptFile(r, job), r.report(job), 0]);
   // The same file, as the machine spells each path.
-  assert.equal(realpathSync(String(said[0]?.wrote)), realpathSync(r.file(r.report(job))));
+  assert.equal(realpathSync.native(String(said[0]?.wrote)), realpathSync.native(r.file(r.report(job))));
   assert.equal(promptWritten(r, job), job.prompt);
   assert.match(readFileSync(r.file(r.report(job)), "utf8"), /^# Report of the fake worker/);
   assert.match(lines[0] ?? "", new RegExp(`^transport cli: ${job.id} attempt 1: the program started \\(pid [1-9][0-9]*\\)$`));
@@ -65,7 +65,7 @@ test("30. with a real child: the env of the deps reaches it under the env of the
   const line = talkerSaid(r)[0];
   assert.deepEqual([line?.given, line?.fromDeps], ["from the transport", "from the deps"]);
   // The same folder, as the machine spells it.
-  assert.equal(realpathSync(String(line?.cwd)), realpathSync(r.file("work/deep")));
+  assert.equal(realpathSync.native(String(line?.cwd)), realpathSync.native(r.file("work/deep")));
   // Every argument with its placeholders filled, and no shell between: what was started is Node itself, and that it was the talker is what it wrote.
   assert.deepEqual(line?.args, ["--log", talkerLog(r), "--prompt-file", promptFile(r, job), "--job", job.id]);
   assert.equal(promptWritten(r, job), job.prompt);

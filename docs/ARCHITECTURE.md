@@ -98,6 +98,7 @@ For a contributor. The structure test (`test/app/structure.test.ts`) holds sever
 
 - `node --test "test/**/*.test.ts"`. Each test file runs in its own process.
 - Temporary folders and fakes only: no credential store, no network, no real agent, an ephemeral port for a server (`0`), the injected clock instead of waiting.
+- A temporary folder is made through `makeTempDir`, real as the system spells it: a context keeps the real path of its root, and where a folder is spelled two ways — a short name beside its long one, as the temporary files of a Windows machine that runs the suite unattended are — the test's path and the kernel's must still be one text.
 - On Windows an open file cannot be removed: a test closes the ledger, the server and every child before it removes its temporary folder. The helpers of §7.1 do the retries.
 - A test never writes into the repository's example folder: it copies the example to a temporary folder.
 - A test that runs `doctor`, `start`, `stop` or `status` gives its company `server.port: 0`: then the command asks only a port of the test's own server, or none (§6.21), never the 8787 of the machine.
