@@ -161,7 +161,7 @@ function watch(deps: TransportDeps, config: HeadlessConfig): TransportHandle {
   async function stop(): Promise<void> {
     if (!stopping) {
       stopping = true;
-      // Every child by its handle, and its attempt with it: the server that ran them is going.
+      // Every child, with what it started, and its attempt with it: the server that ran them is going.
       for (const run of runs.values()) halt(run, "stop");
       wakeUp?.();
     }

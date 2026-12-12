@@ -28,6 +28,13 @@ import type { App, ServeHandle, ServeOptions } from "./types.ts";
 /** `worker.idleMinutes` as it is when the settings say nothing (§6.23). */
 const IDLE_MINUTES = Number(WORKER_SETTINGS.fields.find((one) => one.key === "idleMinutes")?.default);
 
+/**
+ * The signals that stop the server as `POST /api/stop` does (§6.21): an interrupt, a term, and the
+ * hang-up of a terminal that closes. Every worker program leads a session of its own (§6.12), so a
+ * terminal's hang-up reaches the server alone: it stops, and stops its workers with it.
+ */
+const SIGNALS: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+
 /** The config files health reads (§6.20), each by the reader of its area: a wrong file is a finding there, never a throw. */
 const CONFIGS: readonly ConfigReader[] = [
   { file: "company/config/company.json", read: (at) => void loadCompany(at.root) },
@@ -188,10 +195,7 @@ export async function startServe(app: App, options?: ServeOptions): Promise<Serv
       () => {
         const at = started.signals;
         started.signals = false;
-        if (at) {
-          process.removeListener("SIGINT", onSignal);
-          process.removeListener("SIGTERM", onSignal);
-        }
+        if (at) for (const signal of SIGNALS) process.removeListener(signal, onSignal);
       },
       // The server closes and the streams end first (§6.21): what is left runs for nobody.
       () => http.close(),
@@ -269,8 +273,7 @@ export async function startServe(app: App, options?: ServeOptions): Promise<Serv
     // 6. The event, and the signals: both stop the server as `POST /api/stop` does.
     addEvent(ctx.ledger, { at: iso(ctx.clock()), kind: "app.started", message: `serve started: pid ${pid}, port ${http.port}` });
     started.event = true;
-    process.on("SIGINT", onSignal);
-    process.on("SIGTERM", onSignal);
+    for (const signal of SIGNALS) process.on(signal, onSignal);
     started.signals = true;
   } catch (error) {
     // 8. What the steps before it started is undone first, as `stop()` does; the error gets out only then (D83).

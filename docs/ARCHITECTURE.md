@@ -1154,7 +1154,7 @@ export interface TransportDefinition {
 export interface TransportHandle {
   readonly id: string;
   state(): TransportState;
-  /** Stops every child by its handle, ends its attempt, and resolves when none is left. */
+  /** Stops every child, with everything each started, ends its attempt, and resolves when none is left. */
   stop(): Promise<void>;
 }
 
@@ -1184,12 +1184,20 @@ export interface TransportState {
    - The job already left `leased`: the child reported for itself, as its prompt said. Nothing more.
    - The child exited with code 0 and the job is still `leased` under this transport: the transport reports for it with `queue.complete(id, the report)`. A refusal becomes `queue.fail(id, the refusal's message)`.
    - The child exited with another code: `queue.fail(id, "the worker program "{title}" exited with code {code}: {the last lines}")`.
-   - The lease was near its end, or `stop()` came: the child is stopped by its handle, and the attempt is failed with `the worker program "{title}" ran past its lease and was stopped`, or with `the server stopped during the job`.
-6. `stop()` stops every child by its handle, waits for the exits, ends every attempt, and resolves.
+   - The lease was near its end, or `stop()` came: the child is stopped with everything it started (below), and the attempt is failed with `the worker program "{title}" ran past its lease and was stopped`, or with `the server stopped during the job`.
+6. `stop()` stops every child with everything it started, waits for the exits, ends every attempt, and resolves.
 
 The prompt goes through a file, never through the command line: a prompt is long, and a command line is visible to every process.
 
-**What a halt stops.** When a job is cancelled, when its lease is near its end, or when the server stops, the transport stops the worker program itself, by its handle (steps 4 to 6). Helpers that the program started of its own are not stopped: a worker program that starts helpers stops them itself before it exits.
+**What a halt stops.** When a job is cancelled, when its lease is near its end, or when the server stops, the transport stops the worker program *and everything it started of its own* (steps 4 to 6), by its pid and never by its name:
+
+- Where there are process groups (Linux, macOS), every child is started at the head of a group of its own (`detached` of `spawn`), so what it starts stays in it. A term (`SIGTERM`) goes to the group; a kill (`SIGKILL`) goes to what is left of it two seconds after the term. What the stop left behind is kept for the child, and the end of its attempt waits for that kill: the transport's `stop()` waits for it too, so a server which stops — and whose process ends when nothing is left to wait for — does not go before the kill.
+- On Windows there are no groups. The tree of the child is ended by the system's own program — `taskkill /pid {pid} /T /F` — started through `spawn` with no shell and no window, and nothing kept of what it says; that program goes on whatever becomes of this process. Where it is not there, ends without having ended the tree while the child still runs, or has neither ended nor failed two seconds after it was started, the child is ended by its handle.
+- A stop is asked of a child this process has not seen exit. Between that and the signal there is an instant in which the system may give the number to another process: that is the one risk of a stop by a number, and nothing more is stopped under it once the exit is seen. A stopped child's exit has no code (`null`), on every system.
+
+What a halt still does not reach: a helper that leaves the group made for its parent (it makes a group of its own), and on Windows a helper whose parent ended before the halt — the tree is found through the parent each process names.
+
+Because every worker program leads a session of its own, a terminal's hang-up reaches the server alone: `SIGHUP` stops the server as `SIGINT` and `SIGTERM` do (§6.21), and its workers with it.
 
 ### 6.13 The worker loop and its stop conditions
 
@@ -1707,7 +1715,7 @@ The launcher is `start`, `stop`, and what `status` and `doctor` know about the s
 3. This company's server answers. The runs that are active (`queued`, `running`, `waiting`) are read first, with the stage a `running` run is at. Then two must name the same process before anything is stopped: the answer of `/api/health`, which anybody who holds the port can give, and `server.json`, which the server of this company wrote. When the answer gives no pid, or `server.json` is not there, or the two name different pids, nothing is stopped and nothing is changed: `the server on {address} says it is process {pid} and {server.json names process {other}|there is no server.json}: nothing was stopped`. When they agree, the graceful way: `POST /api/stop` with the token of `server.json`, and the server has 10 s to stop answering. It still answers, or the file gave no token: the pid is killed, and has 5 s; where the system has signals, one that still answers is killed with the signal no process answers, and has 5 s more. One that still answers after that is not said to be stopped: `the server on {address} still answers after it was killed: it was not stopped`, with the runs. A killed server removes no file of its own: its `server.json` is stale from then on, and is removed and said.
 4. `{ ok: true, stopped: pid, graceful, runs: [{ id, status, stage }] }`. A run that was going on is taken up where it stood at the next start.
 
-**`POST /api/stop`** answers `{ ok: true }`, then stops the server as `stop()` does (§7.13): the server closes and the streams end, then the sweep, the timers, the transport and the engine stop, each waited for; `server.json` is removed, the event `app.stopped` is written, and then the ledger is closed. Then the process ends with the code 0 by itself: nothing is left on its event loop, and nothing calls `process.exit` (§7.11). `serve` stops the same way on `SIGINT` and on `SIGTERM` where the system has them.
+**`POST /api/stop`** answers `{ ok: true }`, then stops the server as `stop()` does (§7.13): the server closes and the streams end, then the sweep, the timers, the transport and the engine stop, each waited for; `server.json` is removed, the event `app.stopped` is written, and then the ledger is closed. Then the process ends with the code 0 by itself: nothing is left on its event loop, and nothing calls `process.exit` (§7.11). `serve` stops the same way on `SIGINT` and on `SIGTERM` where the system has them, and on `SIGHUP`, the terminal that closes: every worker program leads a session of its own (§6.12), so the hang-up reaches the server alone, and the server stops its workers.
 
 **One server a company.** Two servers on one ledger would both run the timers and the transports. `serve` refuses before it listens when a server of this company answers already — on the port of the company file, or on the one `server.json` names when `server.port` is 0 — with `a server of this company already answers on port {n} (process {pid}): stop it first`, without the process when the answer gave none; it refuses before anything of its own is started, so nothing of it keeps running (§7.13). `start` never starts a second, and a `serve` on a port that another holds fails with `port {n} is taken`, also before it starts anything.
 
@@ -3109,7 +3117,7 @@ Foundation; jobs (`Queue`); timers (`TimerDefinition`); roles (`createRoles`, `b
 | `src/transports/config.ts` | `loadTransports`: `transports.json` read and checked (§6.5.6) |
 | `src/transports/headless.ts` | `createHeadlessTransport`: the loop of §6.12, which watches the queue and fills the free places; `DEFAULT_TRANSPORT_LOOK_MS`, `DEFAULT_LEASE_MARGIN_MS` |
 | `src/transports/attempt.ts` | The attempt of one job of a headless transport: its prompt file, its child, and the ways the attempt ends (§6.12, steps 3 to 6) |
-| `src/transports/child.ts` | `spawnChild`: a child started over node:child_process with no shell and no window, stopped by its handle; `Tail`: the last lines a child wrote |
+| `src/transports/child.ts` | `spawnChild`: a child started over node:child_process with no shell and no window, at the head of a process group where there are groups, stopped with everything it started; `Tail`: the last lines a child wrote |
 | `src/transports/worker.ts` | `createWorkerSteps`: the worker loop of §6.13, the `workers` table |
 | `src/transports/automation.ts` | `automationPrompt`: the file of §6.14 over the default text |
 | `src/transports/index.ts` | The exports |
@@ -3133,9 +3141,9 @@ export interface TransportState {
 /** What a child looks like to a transport: node:child_process `ChildProcess` is one, and so is a test's fake. */
 export interface SpawnedChild {
   readonly pid: number | null;
-  /** Resolves when the child is gone. `code` is null when it was stopped. */
+  /** Resolves when the child is gone — and, where a stop left behind what the child started, when that is ended too. `code` is null when it was stopped. */
   readonly exited: Promise<{ code: number | null }>;
-  /** Stops it by its handle. */
+  /** Stops it, with everything it started of its own (§6.12). */
   kill(): void;
 }
 
@@ -3171,7 +3179,7 @@ export interface TransportDeps {
 export interface TransportHandle {
   readonly id: string;
   state(): TransportState;
-  /** Stops every child by its handle, ends its attempt, and resolves when none is left. */
+  /** Stops every child, with everything each started, ends its attempt, and resolves when none is left. */
   stop(): Promise<void>;
 }
 
@@ -4083,7 +4091,7 @@ Every earlier area, because app is the one place that knows them all. What it do
 3. `engine.start()`; the transport's `start`, given the context, the queue and `app.env`; `timers.start()`; the sweep's `start`: every 30 s the leases that ran out are ended and the to-do of §6.20 is looked for.
 4. A listener of the queue, one of the engine and one of the timers (`onChange`) is connected to `changed()` of the handle: the page learns at once of a change made in this process (§6.17). A heartbeat and a line of a stage's log are not a change: the engine tells nothing of them.
 5. `server.json`: `{ pid, port, token, startedAt, root, version }`, written through a temporary file and a rename.
-6. The event `app.started`. `SIGINT` and `SIGTERM` stop the server as `POST /api/stop` does.
+6. The event `app.started`. `SIGINT`, `SIGTERM` and `SIGHUP` stop the server as `POST /api/stop` does.
 7. `stop()`: the server closes first and the streams end; then what step 3 started stops in the reverse of its order, the sweep, the timers, the transport (its children are stopped by their handles), the engine. Each step is waited for. The `server.json` it wrote itself is removed, and the event `app.stopped` is written when `app.started` was. It stops only what was started, so it is safe at every step, and a second call does nothing.
 8. When a step throws, `startServe` first stops what the steps before it started, as `stop()` does, and the error gets out only then. Nothing is left running: no server, no child, no timer, no engine; the ledger stays open, for `close()`. It removes no `server.json` but the one it wrote itself: when step 5 was not reached, the file is left as it was, and in a second `startServe` on the root of a server that runs it is that server's and stays. So a second `serve` on a port that is taken ends with the error line and the code 1, and nothing of it keeps running (§6.21).
 

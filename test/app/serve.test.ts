@@ -20,6 +20,8 @@ import { DESK_PATH, TRANSPORT, TRANSPORTS, WAITING, WAIT_PATH } from "./helpers/
 import { GO_AHEAD } from "./helpers/wait-module.ts";
 
 const MINUTE = 60_000;
+/** The signals that stop a server (§6.21): what the test counts the listeners of. */
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 /** A pid no process runs under: what an app of a test says of itself, so that a test tells it from its own. */
 const PID = 4_000_000;
 /** The ids of the cards of the kernel's modules, in the order of the page. */
@@ -185,7 +187,7 @@ test("16. a transport in force whose start throws (a module of the options adds 
   assert.equal(await r.silent(port), true, "its port answers no more");
   assert.equal(existsSync(app.ctx.paths.server), false, "server.json is not there");
   assert.deepEqual([app.engine.following(), kinds(r).filter((kind) => kind.startsWith("app."))], [[], []], "the engine, started before the transport, was stopped again; no event of the server was written");
-  assert.deepEqual([process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")], [0, 0], "no signal of a start that failed is left on the process");
+  assert.deepEqual(SIGNALS.map((signal) => process.listenerCount(signal)), [0, 0, 0], "no signal of a start that failed is left on the process");
   await app.close();
   assert.equal(app.ctx.ledger.isOpen, false, "and close() works");
 });
@@ -193,7 +195,8 @@ test("16. a transport in force whose start throws (a module of the options adds 
 test("the three roads of a stop end in one place, and a stop that is asked again does nothing", async (t) => {
   const r = rig(t);
   // No signal of the process is the server's before one runs, and no timer of one is left once it stopped.
-  const signals = process.listenerCount("SIGINT") + process.listenerCount("SIGTERM");
+  const heard = (): number => SIGNALS.reduce((sum, signal) => sum + process.listenerCount(signal), 0);
+  const signals = heard();
   const before = timeouts();
   const served = await r.serve();
   const { handle } = served;
@@ -206,25 +209,27 @@ test("the three roads of a stop end in one place, and a stop that is asked again
   process.emit("SIGINT");
   await until(async () => (await r.silent(handle.port)) && !existsSync(served.app.ctx.paths.server), "the server to stop on the signal");
   await handle.stop();
-  assert.equal(process.listenerCount("SIGINT") + process.listenerCount("SIGTERM"), signals);
+  assert.equal(heard(), signals);
   assert.equal(existsSync(served.app.ctx.paths.server), false);
   assert.deepEqual(kinds(r), ["app.started", "app.stopped"]);
   await handle.stop();
   assert.deepEqual(kinds(r), ["app.started", "app.stopped"], "a second stop writes nothing");
 
-  // What the page asked is told to whoever waits for the stop; and `SIGTERM` is the other signal.
+  // What the page asked is told to whoever waits for the stop; `SIGTERM` is another signal; and `SIGHUP`, the terminal that closes, stops the server — whose worker programs lead sessions of their own, and would outlive the terminal without it (§6.12).
   const again = await r.serve();
   assert.equal(body<{ ok: boolean }>(await again.post("/api/stop", {})).ok, true);
   await until(async () => await r.silent(again.handle.port), "the server to stop on the page's ask");
   await again.handle.stop();
-  const third = await r.serve();
-  process.emit("SIGTERM");
-  await until(async () => await r.silent(third.handle.port), "the server to stop on the signal");
-  await third.handle.stop();
-  assert.equal(await r.silent(third.handle.port), true);
-  assert.equal(existsSync(third.app.ctx.paths.server), false);
-  assert.deepEqual(kinds(r), ["app.started", "app.stopped", "app.started", "app.stopped", "app.started", "app.stopped"]);
-  // Nothing of the three servers is left to hold a process: no timer of a look, of a ping, of the sweep or of the engine.
+  for (const signal of ["SIGTERM", "SIGHUP"] as const) {
+    const next = await r.serve();
+    process.emit(signal);
+    await until(async () => await r.silent(next.handle.port), `the server to stop on ${signal}`);
+    await next.handle.stop();
+    assert.equal(await r.silent(next.handle.port), true);
+    assert.equal(existsSync(next.app.ctx.paths.server), false);
+  }
+  assert.deepEqual(kinds(r), ["app.started", "app.stopped", "app.started", "app.stopped", "app.started", "app.stopped", "app.started", "app.stopped"]);
+  // Nothing of the four servers is left to hold a process: no timer of a look, of a ping, of the sweep or of the engine.
   assert.equal(timeouts(), before);
 });
 
