@@ -7,14 +7,15 @@ import { ConfigError, isRecord, iso, samePath } from "../core/index.ts";
 import { byCodes } from "./codes.ts";
 import {
   absentWorker, aliveOf, invalidConfig, leaseLost, noValidator, nobodyCame, overdueWorker, ownerGone, ownerlessRun, runFailed, runWaiting,
-  stuckJob, taskFailed, timerErrored, todosOpen, transportFailed, unknownTransport, workerCommand,
+  stuckJob, taskFailed, timerErrored, todosOpen, transportFailed, unknownTransport, unstartedTransport, workerCommand,
 } from "./findings.ts";
 import {
-  erroredTimer, failedStageOf, failedTask, held, lostLease, minutes, newestRun, openTodos, readyJobs, roleIds, ROLES_FILE, runCounts,
+  erroredTimer, failedStageOf, failedTask, held, lostLease, minutes, newestRun, openTodos, readyJobs, roleTransports, ROLES_FILE, runCounts,
   runsWithStatus, stagesOf, stuckLease, timerCounts, visitors, waitingStageOf,
 } from "./reads.ts";
-import type { RunRow, StageRow } from "./reads.ts";
-import type { ConfigReader, Finding, Health, HealthCheck, HealthInput, TransportReport } from "./types.ts";
+import type { RoleTransport, RunRow, StageRow } from "./reads.ts";
+import type { ConfigReader, Finding, Health, HealthCheck, HealthInput, TransportReport, TransportRun } from "./types.ts";
+import { rolesServed, servingTransport } from "../roles/index.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -119,9 +120,12 @@ export function assessHealth(ctx: Ctx, input: HealthInput, checks?: readonly Hea
   const command = workerCommand(ctx);
 
   let role: string | undefined;
+  // The roles and the transport each names (§6.12): of a file that is right, for a wrong one is not guessed from.
+  let roles: RoleTransport[] = [];
   if (!config.rolesWrong) {
     try {
-      role = roleIds(ctx).find((one) => !input.validated.includes(one));
+      roles = roleTransports(ctx);
+      role = roles.find((one) => !input.validated.includes(one.id))?.id;
     } catch (error) {
       // The file of the roles holds no JSON: a wrong config file like any other, said once, and its roles are not guessed from it.
       if (!(error instanceof ConfigError)) throw error;
@@ -137,11 +141,29 @@ export function assessHealth(ctx: Ctx, input: HealthInput, checks?: readonly Hea
   const stageOf = (run: RunRow | undefined, pick: (stages: readonly StageRow[]) => StageRow | undefined): StageRow | undefined =>
     run === undefined ? undefined : pick(stagesOf(ledger, run.id));
 
+  // What runs under the server here (§6.12): the transport in force first, and every one a role names. A command gives none.
+  const running: readonly TransportReport[] = input.transports ?? (input.transport === null ? [] : [input.transport]);
+  const started = running.map((one) => one.id);
+  const runs: TransportRun[] = running.flatMap((one, at) => {
+    const report = reported(one);
+    if (report === null) return [];
+    return [{ ...report, inForce: at === 0, roles: rolesServed(roles, one.id, started[0] ?? null) }];
+  });
+  // A role whose transport nobody started here: its jobs are leased by nothing. Said by a server alone, and of a file that is right: a wrong one is the finding `config.invalid`.
+  const unstarted =
+    input.transports === undefined || config.rolesWrong
+      ? undefined
+      : roles.flatMap((one) => {
+          const serves = servingTransport(one, started[0] ?? null);
+          return serves !== null && !started.includes(serves) ? [unstartedTransport(one.id, serves, cli)] : [];
+        })[0];
+
   const kernel = [
     config.finding,
     input.transportId !== null && !input.registeredTransports.includes(input.transportId)
       ? unknownTransport(input.transportId, input.registeredTransports, cli)
       : undefined,
+    unstarted,
     absentWorker(nobodyCame(oldest, workers.lastVisitAt, input.idleMinutes, nowMs), command),
     overdueWorker(oldest, workers.lastVisitAt, input.idleMinutes, nowMs, command),
     stuckJob(stuckLease(ledger, iso(nowMs - UNSWEPT_MS)), cli),
@@ -150,7 +172,7 @@ export function assessHealth(ctx: Ctx, input: HealthInput, checks?: readonly Hea
     taskFailed(failedTask(ledger), cli),
     runFailed(failed, stageOf(failed, failedStageOf), cli),
     timerErrored(erroredTimer(ledger), cli),
-    transportFailed(input.transport),
+    transportFailed(running),
     runWaiting(waiting, stageOf(waiting, waitingStageOf), cli),
     todosOpen(openTodos(ledger), cli),
     noValidator(role),
@@ -162,6 +184,7 @@ export function assessHealth(ctx: Ctx, input: HealthInput, checks?: readonly Hea
     status: statusOf(findings),
     findings,
     transport: reported(input.transport),
+    transports: runs,
     queue: {
       ready: ready.length,
       ...held(ledger),

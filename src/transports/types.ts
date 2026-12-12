@@ -29,6 +29,12 @@ export interface SpawnOptions {
 /** node:child_process `spawn` unless a test gives a fake. It is called with `windowsHide: true` and `shell: false`, whatever it is. */
 export type Spawner = (file: string, args: string[], options: SpawnOptions) => SpawnedChild;
 
+/** What a headless transport leases by role when several run (§6.12), as the composition root says at every look: the roles whose jobs it takes, or those whose jobs it leaves to another. Neither: every job. */
+export interface TransportServing {
+  roles?: readonly string[];
+  exceptRoles?: readonly string[];
+}
+
 export interface TransportDeps {
   ctx: Ctx;
   queue: Queue;
@@ -44,6 +50,8 @@ export interface TransportDeps {
   marginMs?: number;
   /** The transport's log; stderr unless given. */
   log?(line: string): void;
+  /** §6.12: what it leases by role, asked at every look — the roles may have changed since the last. Left out: every job. */
+  serving?(): TransportServing;
 }
 
 export interface TransportHandle {

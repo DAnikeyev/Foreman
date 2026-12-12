@@ -93,6 +93,8 @@ test("18. the state document: every kernel key first, then a slice's key with wh
   assert.deepEqual(state.roles.map((role) => role.id), ["writer"]);
   assert.deepEqual(state.timers, []);
   assert.deepEqual(state.transport, { id: "bridge", running: [], lastExit: null, lastError: null });
+  // Every transport the server is said to run, as the view gives them (§6.12): here the one in force alone.
+  assert.deepEqual(state.transports, [{ id: "bridge", running: [], lastExit: null, lastError: null }]);
   assert.deepEqual(state.workers, []);
 
   // The cards: in ascending order of `order`, then by id, with their title and their HTML.
@@ -134,6 +136,7 @@ test("18. the state document: every kernel key first, then a slice's key with wh
     settings: readSettings(r.ctx.ledger, r.sections),
     health: HEALTH,
     transport: { id: "bridge", running: [], lastExit: null, lastError: null },
+    transports: [{ id: "bridge", running: [], lastExit: null, lastError: null }],
     app: APP(r.ctx.root, r.at()),
     settingsSections: r.sections,
     slices: [notes, later],

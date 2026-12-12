@@ -3,19 +3,35 @@
 // is in attempt.ts, and the child itself in child.ts.
 //
 // The transport watches the queue and nothing calls it: it leases through `leaseNext` as any worker
-// does, under its own id for a name, so the fairness rule holds for it too (§6.2.4).
+// does, under its own id for a name, so the fairness rule holds for it too (§6.2.4). When several
+// transports run, each leases by the roles it serves (§6.12), as the composition root says at every look.
 import { resolve } from "node:path";
 import { query } from "../core/index.ts";
 import type { Job } from "../jobs/index.ts";
+import { rolesServed } from "../roles/index.ts";
+import type { NamesTransport } from "../roles/index.ts";
 import { begin, endLeftovers, halt, isRunning } from "./attempt.ts";
 import type { Run, Watching } from "./attempt.ts";
-import type { HeadlessConfig, TransportDefinition, TransportDeps, TransportHandle, TransportState } from "./types.ts";
+import type { HeadlessConfig, TransportDefinition, TransportDeps, TransportHandle, TransportServing, TransportState } from "./types.ts";
 
 export const DEFAULT_TRANSPORT_LOOK_MS: number = 1000;
 export const DEFAULT_LEASE_MARGIN_MS: number = 10000;
 
 /** The jobs this transport leases, light: a look reads them all. */
 const LEASED_HERE = "SELECT id, attempts, leaseUntil, cancelRequested FROM jobs WHERE status = 'leased' AND leasedBy = ?";
+
+/**
+ * What the headless transport `id` leases, of the roles as they are (§6.12): the jobs of the roles it
+ * serves, and no other's. One that is not in force takes the roles that name it alone. The one in
+ * force takes every role but those that name another transport: they are that transport's, whether
+ * it runs or not, for a role's naming must mean the same whatever is in force.
+ */
+export function servingOf(roles: readonly (NamesTransport & { readonly id: string })[], id: string, inForce: string): TransportServing {
+  const mine = new Set(rolesServed(roles, id, inForce));
+  if (id !== inForce) return { roles: [...mine] };
+  const elsewhere = roles.filter((role) => !mine.has(role.id)).map((role) => role.id);
+  return elsewhere.length === 0 ? {} : { exceptRoles: elsewhere };
+}
 
 export function createHeadlessTransport(config: HeadlessConfig): TransportDefinition {
   return { id: config.id, title: config.title, start: (deps) => watch(deps, config) };
@@ -83,10 +99,11 @@ function watch(deps: TransportDeps, config: HeadlessConfig): TransportHandle {
       // No child outlives the lease of its job, be the job gone from it already: the lease bounds the attempt (§6.2.5).
       else if (!(moment < run.lastMoment)) halt(run, "lease");
     }
-    // While fewer than `concurrency` children run, the next ready job is leased as a worker named by the transport.
+    // While fewer than `concurrency` children run, the next ready job is leased as a worker named by the transport. What it may lease was looked up once for this look (§6.12): the roles may have changed since the last.
+    const serving = deps.serving?.() ?? {};
     const running = (): number => [...runs.values()].filter(isRunning).length;
     while (!stopping && running() < config.concurrency) {
-      const job = queue.leaseNext({ worker: config.id });
+      const job = queue.leaseNext({ worker: config.id, ...serving });
       if (job === null) break;
       start(job);
     }

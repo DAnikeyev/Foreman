@@ -21,6 +21,7 @@ export const KERNEL_STATE_KEYS: readonly string[] = [
   "roles",
   "timers",
   "transport",
+  "transports",
   "workers",
   "events",
   "cards",
@@ -39,7 +40,7 @@ export function checkSlices(slices: readonly { id: string }[]): void {
   for (const { id } of slices) {
     if (typeof id !== "string" || !ID.test(id)) throw new ConfigError(`a slice id must match ^[a-z][a-z0-9-]*$ (got ${shown(id)})`);
     if (KERNEL_STATE_KEYS.includes(id)) {
-      throw new ConfigError(`the slice "${id}" takes a key of the kernel: the keys now, app, company, settings, health, jobs, runs, roles, timers, transport, workers, events and cards are the kernel's`);
+      throw new ConfigError(`the slice "${id}" takes a key of the kernel: the keys now, app, company, settings, health, jobs, runs, roles, timers, transport, transports, workers, events and cards are the kernel's`);
     }
     // Every answer says whether it is ok (§6.16): a slice under that name would make an answer say something else.
     if (id === "ok") throw new ConfigError(`the slice "ok" takes the name of the answer's own field: every answer says whether it is ok, so a slice has another name`);
@@ -94,6 +95,8 @@ export function kernelAndSlices(ctx: Ctx, parts: StatePartsBeforeCards): { state
     roles: roleViews(ctx, parts.queue, parts.timers),
     timers: parts.timers.list(),
     transport: parts.transport,
+    // Every transport the server runs, the one in force first (§6.12): what the card of health lists with the roles each serves.
+    transports: parts.transports,
     // The table of the workers is the transports': it is read through their own reading of it.
     workers: createWorkerSteps(ctx, parts.queue).list(),
     events: recentEvents(ctx.ledger, EVENTS),

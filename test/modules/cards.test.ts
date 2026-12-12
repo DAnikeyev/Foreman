@@ -174,7 +174,7 @@ test("21. the settings card has a form for every section of its context, a secti
     elements(transport.inner, "span")
       .filter((one) => one.attrs.class === "small caution")
       .map((one) => text(one.inner)),
-    ["The transport in force changes at the next start of the server: the one it started with goes on until then."],
+    ["The transport in force changes at the next start of the server: the one it started with goes on until then. A transport that a role comes to name is started at the next start too."],
   );
   // No other field of the kernel says such a thing.
   for (const form of card.forms) {
@@ -242,6 +242,35 @@ test("the health card says of the transport what runs under it, how the last job
   assert.match(second.text, /Last exit: j-5 with code none at 2026-01-15 09:10Z/);
   assert.deepEqual(second.pre, []);
   assert.equal(second.text.includes("quoted"), false);
+});
+
+test("the health card lists every transport the server runs, the one in force first, each with the roles it serves (§6.12)", async (t) => {
+  // A server of two transports: the bridge in force, which serves the writer, and one that the editor names.
+  const r = await rig(t, {
+    transports: () => [
+      { id: "bridge", running: [], lastExit: null, lastError: null },
+      { id: "review-cli", running: [], lastExit: null, lastError: null },
+    ],
+    world: {
+      roles: { roles: [{ ...MANAGER, transport: "review-cli" }, ROLE] },
+      transports: { transports: { "review-cli": { title: "The reviewer's agent", command: ["reviewer", "{promptFile}"] } } },
+    },
+  });
+  const said = text(r.render().health as string);
+  assert.match(said, /The transports/);
+  assert.match(said, /bridge \(in force; it serves writer\)\s*It started no job yet\./);
+  assert.match(said, /review-cli \(it serves editor\)\s*It started no job yet\./);
+  assert.ok(said.indexOf("bridge (in force") < said.indexOf("review-cli (it serves"), "the one in force first");
+  // What health says, and the document: each with its whole state, the one in force first.
+  assert.deepEqual(r.health().transports.map((one) => [one.id, one.inForce, one.roles]), [["bridge", true, ["writer"]], ["review-cli", false, ["editor"]]]);
+  const state = await r.state();
+  assert.deepEqual(state.transports.map((one) => one.id), ["bridge", "review-cli"]);
+  assert.deepEqual(state.transport, state.transports[0]);
+
+  // One transport alone is said as it was, with the roles it serves: here both, for neither names another.
+  const alone = await rig(t);
+  assert.match(text(alone.render().health as string), /The transport\s+bridge \(in force; it serves writer, editor\)\s*It started no job yet\./);
+  assert.deepEqual((await alone.state()).transports.map((one) => one.id), ["bridge"]);
 });
 
 test("the tick queue lists the ticks alone: those with a worker, those that wait, and the last twenty that ended, the newest first", async (t) => {

@@ -8,15 +8,15 @@ import { HEALTH_CODES } from "../../src/health/index.ts";
 import type { Health, HealthCheck, HealthInput } from "../../src/health/index.ts";
 import type { JobStatus } from "../../src/jobs/index.ts";
 import { deadPid } from "../core/helpers/world.ts";
-import { codes, failForGood, MINUTE, rig, rolesFile, SECOND } from "./helpers/rig.ts";
+import { codes, failForGood, MINUTE, rig, role, SECOND } from "./helpers/rig.ts";
 import type { Rig } from "./helpers/rig.ts";
 
 /**
  * A company where everything is wrong at once, and twice under every code where two things can be: what
- * the order of §6.20 is read on. The ledger is left 43 min and 1 s after the first job was queued.
+ * the order of §6.20 is read on. The editor names a transport that the server did not start. The ledger is left 43 min and 1 s after the first job was queued.
  */
 function everythingWrong(t: TestContext): Rig {
-  const r = rig(t, { world: { roles: rolesFile("researcher", "editor") } });
+  const r = rig(t, { world: { roles: { roles: [role("researcher"), { ...role("editor"), transport: "review-cli" }] } } });
   // Queued at one moment: j-1 waits for a worker, j-3 loses its lease, and j-4 fails for good.
   r.task();
   const stuck = r.task();
@@ -48,13 +48,14 @@ function everythingWrong(t: TestContext): Rig {
   return r;
 }
 
-/** What health is given of such a company. The state of the transport and the id in force are given apart, to bring every code into one document. */
+/** What health is given of such a company. The state of the transport, the transports the server runs and the id in force are given apart, to bring every code into one document. */
 function inputOf(r: Rig): Partial<HealthInput> {
   const now = r.world.clock.now();
   return {
     transportId: "old-one",
     registeredTransports: ["bridge"],
     transport: { id: "old-one", lastExit: { jobId: "j-1", code: 3, at: iso(now - MINUTE), tail: "Error: the folder of the sources is missing" }, lastError: null },
+    transports: [{ id: "old-one", lastExit: { jobId: "j-1", code: 3, at: iso(now - MINUTE), tail: "Error: the folder of the sources is missing" }, lastError: null }],
     configs: [
       {
         file: "company/config/pipeline.json",
@@ -79,6 +80,12 @@ test("16. the order: the problems, the warnings, the informations; a code at mos
   const expected = [
     ["config.invalid", "problem", "company/config/pipeline.json: pipelines[0].id is needed", "Fix the file the message names."],
     ["transport.unknown", "problem", 'The transport "old-one" is not registered; the registered ones are bridge.', `foreman settings set transport '{"id":"bridge"}'`],
+    [
+      "transport.unstarted",
+      "problem",
+      'Role editor names the transport "review-cli", which the server did not start: the transports a role names are read when the server starts.',
+      "Restart the server: foreman stop, then foreman start",
+    ],
     ["worker.absent", "problem", `No worker has come for 43 min: j-1 (Job 1) has waited since ${iso(r.t0)}.`, "Start a worker: foreman worker --as <your worker name>"],
     ["job.stuck", "problem", `j-2 is with ben but its lease ran out at ${iso(r.t0 + 42 * MINUTE)}: nothing sweeps the queue.`, "Start the server: foreman start"],
     ["run.ownerless", "problem", "Run r-1 is marked running but its owner is gone (pid none, last heartbeat never).", "Start the server and it resumes: foreman start"],
@@ -94,6 +101,8 @@ test("16. the order: the problems, the warnings, the informations; a code at mos
   ].map(([code, severity, message, fix]) => ({ code, severity, message, fix }));
   assert.deepEqual(health.findings, expected);
   assert.equal(health.status, "problem");
+  // The transports the server is said to run, with the roles each serves: the researcher names none, so the one in force serves it; the editor names one that does not run.
+  assert.deepEqual(health.transports, [{ id: "old-one", lastExit: { jobId: "j-1", code: 3, at: iso(now - MINUTE), tail: "Error: the folder of the sources is missing" }, lastError: null, inForce: true, roles: ["researcher"] }]);
 
   // What the ledger holds: three ready (j-3 came back from its backoff), and the oldest of them is named; the first of two failed; and so on.
   const ids = (status: JobStatus): string[] => r.queue.list({ status }).map((job) => job.id).sort();

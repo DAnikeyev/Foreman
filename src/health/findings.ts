@@ -54,16 +54,33 @@ export function workerCommand(ctx: Ctx): string {
   return fillCommand(ctx.company.commands.worker, { cli: ctx.company.cli }, "company/config/company.json: commands.worker");
 }
 
-/** The last child of the transport ended with a code other than 0. A child the transport stopped itself carries no code: its attempt is failed on the job, with a reason of its own. */
-export function transportFailed(transport: TransportReport | null | undefined): Finding | undefined {
-  if (transport === null || transport === undefined) return undefined;
-  const exit = transport.lastExit;
-  if (exit === null || exit.code === null || exit.code === 0) return undefined;
-  const tail = exit.tail.trim();
+/**
+ * The last child of a transport ended with a code other than 0. Several transports may run (§6.12):
+ * one finding a code, and the exit that ended first is the one named. A child the transport stopped
+ * itself carries no code: its attempt is failed on the job, with a reason of its own.
+ */
+export function transportFailed(transports: readonly TransportReport[]): Finding | undefined {
+  const failed = transports.flatMap((transport) =>
+    transport.lastExit === null || transport.lastExit.code === null || transport.lastExit.code === 0 ? [] : [{ id: transport.id, exit: transport.lastExit }],
+  );
+  // An exit whose moment cannot be read is named last: one that can be is known to be the older.
+  const at = (exit: TransportReport["lastExit"]): number => moment(exit?.at) ?? Number.MAX_SAFE_INTEGER;
+  const first = failed.sort((a, b) => at(a.exit) - at(b.exit) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0];
+  if (first === undefined) return undefined;
+  const tail = first.exit.tail.trim();
   return finding(
     "transport.failed",
-    `The worker program "${transport.id}" exited with code ${exit.code} at ${exit.at}: ${tail === "" ? "it wrote nothing" : cut(tail, SAID_CHARS)}.`,
+    `The worker program "${first.id}" exited with code ${first.exit.code} at ${first.exit.at}: ${tail === "" ? "it wrote nothing" : cut(tail, SAID_CHARS)}.`,
     "Run its command by hand from the root.",
+  );
+}
+
+/** A role names a transport that the server here did not start (§6.12): nothing leases the jobs of that role. The transports are read when the server starts, so it is one named after that. */
+export function unstartedTransport(role: string, transport: string, cli: string): Finding {
+  return finding(
+    "transport.unstarted",
+    `Role ${role} names the transport "${transport}", which the server did not start: the transports a role names are read when the server starts.`,
+    `Restart the server: ${cli} stop, then ${cli} start`,
   );
 }
 

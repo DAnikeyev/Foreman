@@ -221,3 +221,29 @@ test("a lease made inside a transaction of a caller is part of it: undone with i
   assert.equal(createQueue(r.world.reopen()).leaseNext({ worker: "ben" })?.id, task.id);
   assert.deepEqual([r.queue.get(tick.id)?.leasedBy, r.queue.get(task.id)?.leasedBy], ["ann", "ben"]);
 });
+
+test("a lease may be narrowed to some roles, or to all but some (§6.12): with both, a job of a role of neither list is not taken; an empty list takes nothing; a lease that names no list takes every job, as before", (t) => {
+  const r = rig(t);
+  const writer = r.task();
+  const editor = r.task({ role: "editor" });
+  const tick = r.tick();
+  assert.deepEqual(
+    [
+      r.queue.leaseNext({ worker: "ann", roles: [] }),
+      r.queue.leaseNext({ worker: "ann", roles: ["clerk"] }),
+      r.queue.leaseNext({ worker: "ann", exceptRoles: ["writer", "editor"] }),
+      r.queue.leaseNext({ worker: "ann", roles: ["writer"], exceptRoles: ["writer"] }),
+      r.kinds(),
+    ],
+    [null, null, null, null, ["job.created", "job.created", "job.created"]],
+    "a look that takes nothing writes nothing",
+  );
+  // Only the editor's task; the tick goes second when a task was leased last, whatever list is given.
+  assert.equal(r.queue.leaseNext({ worker: "ann", roles: ["editor"] })?.id, editor.id);
+  assert.equal(r.queue.leaseNext({ worker: "ben", exceptRoles: ["editor"] })?.id, tick.id);
+  assert.equal(r.queue.leaseNext({ worker: "cy", exceptRoles: ["editor"] })?.id, writer.id);
+  assert.deepEqual(
+    r.queue.list({ status: "leased" }).map((job) => [job.id, job.leasedBy]),
+    [[writer.id, "cy"], [editor.id, "ann"], [tick.id, "ben"]],
+  );
+});

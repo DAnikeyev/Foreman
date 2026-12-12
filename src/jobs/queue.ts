@@ -259,10 +259,15 @@ export function createQueue(ctx: Ctx, options?: QueueOptions): Queue {
     return job.availableAt !== null && job.availableAt > at ? `it is queued until ${job.availableAt}` : null;
   }
 
+  /** Whether the lease takes a job by its role (§6.2.4, §6.12): only one role may be asked for, or some roles and not others — a job with no role, which no ready job has, goes to a lease that names no list. */
+  const ofARole = (options: LeaseOptions, job: Pick<ReadyRow, "role">): boolean =>
+    (options.roles === undefined || (job.role !== null && options.roles.includes(job.role))) &&
+    (options.exceptRoles === undefined || job.role === null || !options.exceptRoles.includes(job.role));
+
   /** Steps 2 to 4 of a lease: the ready job that goes first by the rule, narrowed by the filter; undefined when there is none. */
   function firstReady(options: LeaseOptions, at: string): Job | undefined {
     // The oldest ready tick and the oldest ready task.
-    const ready = readyJobs(ledger, options.role, at).filter((job) => options.kind === undefined || job.kind === options.kind);
+    const ready = readyJobs(ledger, options.role, at).filter((job) => (options.kind === undefined || job.kind === options.kind) && ofARole(options, job));
     const tick = ready.filter((job) => job.kind === "tick").sort(servingOrder)[0];
     const task = ready.filter((job) => job.kind === "task").sort(servingOrder)[0];
     // The fairness rule: the kind leased last goes second. When nothing was ever leased, the tick goes first: it holds a run.

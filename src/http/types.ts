@@ -24,6 +24,8 @@ export interface StateDocument {
   roles: RoleView[];
   timers: TimerRow[];
   transport: TransportState;
+  /** Every transport the server runs, the one in force first (§6.12); `transport` is the first of them. */
+  transports: TransportState[];
   workers: WorkerView[];
   /** At most 200, newest first. */
   events: EventRow[];
@@ -110,6 +112,8 @@ export interface StateParts {
   settings: Settings;
   health: Health;
   transport: TransportState;
+  /** Every transport the server runs, the one in force first (§6.12). */
+  transports: TransportState[];
   /** What the server says of itself. */
   app: StateDocument["app"];
   /** Every settings section in force, the kernel's and the modules': what every card is given (§6.15). */
@@ -122,6 +126,8 @@ export interface HttpViews {
   /** The health document, as the server here sees it. */
   health: () => Health;
   transport: () => TransportState;
+  /** Every transport the server runs, the one in force first (§6.12). */
+  transports: () => TransportState[];
   /** The workers the ledger knows (§6.19). */
   workers: () => WorkerView[];
   usage: (filter: { days: number; jobId?: string; role?: string; worker?: string }) => UsageSummary;

@@ -55,6 +55,7 @@ export const HEALTH: Health = {
   status: "ok",
   findings: [],
   transport: null,
+  transports: [],
   queue: { ready: 0, leased: 0, parked: 0, oldestReady: null },
   workers: { known: 0, lastVisitAt: null },
   runs: { queued: 0, running: 0, waiting: 0 },
@@ -75,6 +76,7 @@ const NO_USAGE: UsageSummary = {
 export const NO_VIEWS: HttpViews = {
   health: () => HEALTH,
   transport: () => ({ id: "bridge", running: [], lastExit: null, lastError: null }),
+  transports: () => [{ id: "bridge", running: [], lastExit: null, lastError: null }],
   workers: () => [],
   usage: () => NO_USAGE,
 };
@@ -127,6 +129,7 @@ export async function rig(t: TestContext, options: RigOptions = {}): Promise<Rig
   const viewsOf = (): HttpViews => ({
     health: () => HEALTH,
     transport: () => ({ id: "bridge", running: [], lastExit: null, lastError: null }),
+    transports: () => [{ id: "bridge", running: [], lastExit: null, lastError: null }],
     workers: () => createWorkerSteps(ctx, queue).list(),
     usage: (filter) => usageSummary(ctx, filter),
   });

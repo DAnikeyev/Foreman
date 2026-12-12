@@ -1,9 +1,9 @@
 // What `serve` runs (§6.21, §7.13): the server, and all that works under it. It listens before
 // anything is started, so a port that is taken is found with nothing to undo; then the engine, the
-// transport in force, the timers and the sweep start, in that order. A stop undoes them in the
-// reverse order, each waited for, and the server goes first: nobody is answered half a stop. A start
-// that fails on the way undoes what the steps before it started, so nothing is ever left running:
-// no server, no child, no timer, no engine.
+// transports (the one in force, and every one a role names), the timers and the sweep start, in that
+// order. A stop undoes them in the reverse order, each waited for, and the server goes first: nobody
+// is answered half a stop. A start that fails on the way undoes what the steps before it started, so
+// nothing is ever left running: no server, no child, no timer, no engine.
 //
 // The stop comes from three roads, `POST /api/stop`, a signal and `stop()` of the handle, and all
 // three end in one place. The rows of the runs are left as they are: the next start of an engine
@@ -16,9 +16,10 @@ import type { ConfigReader, Health, HealthInput } from "../health/index.ts";
 import { createHttp } from "../http/index.ts";
 import type { HttpHandle, HttpViews } from "../http/index.ts";
 import { loadPipelines } from "../pipeline/index.ts";
-import { createRoles } from "../roles/index.ts";
-import { loadTransports, WORKER_SETTINGS } from "../transports/index.ts";
-import type { TransportHandle, TransportState } from "../transports/index.ts";
+import { createRoles, transportsInUse } from "../roles/index.ts";
+import type { Role } from "../roles/index.ts";
+import { loadTransports, servingOf, WORKER_SETTINGS } from "../transports/index.ts";
+import type { TransportDefinition, TransportHandle, TransportState } from "../transports/index.ts";
 import { usageSummary } from "../usage/index.ts";
 import { partsOf } from "./app.ts";
 import { serverOf } from "./launcher.ts";
@@ -71,12 +72,27 @@ export async function startServe(app: App, options?: ServeOptions): Promise<Serv
     throw new ForemanError("app.serve", `a server of this company already answers on port ${already.port}${already.pid === null ? "" : ` (process ${already.pid})`}: stop it first`);
   }
 
-  // 1. The transport in force (§6.23), read and found before anything listens (D83): it decides what is started under the server.
+  // 1. The transports (§6.12, §6.23), read and found before anything listens (D83): they decide what is started under the server — the one in force, and every one a role names.
   const id = String(readSettings(ctx.ledger, sections).transport.id);
-  const definition = app.transports.get(id);
-  if (definition === undefined) {
-    throw new ConfigError(`the transport "${id}" is not registered; the registered ones are ${app.transports.ids().join(", ")}`);
-  }
+  let roles: Role[] = app.roles.list();
+  const found = (one: string): TransportDefinition => {
+    const definition = app.transports.get(one);
+    if (definition === undefined) {
+      throw new ConfigError(`the transport "${one}" is not registered; the registered ones are ${app.transports.ids().join(", ")}`);
+    }
+    return definition;
+  };
+  const definitions = transportsInUse(roles, id).map(found);
+
+  /** The roles as they stand. A file that has become wrong is not guessed from: the last that could be read goes on serving, and health says what is wrong with the file (§6.20) — a fault of roles.json stops no work that goes on. */
+  const rolesNow = (): Role[] => {
+    try {
+      roles = app.roles.list();
+    } catch (error) {
+      if (!(error instanceof ConfigError)) throw error;
+    }
+    return roles;
+  };
 
   /** What is wrong with the stored settings, when something is: said by health as a wrong file is, so that the page stays open to fix it (§6.20). */
   let wrong: ConfigError | null = null;
@@ -94,8 +110,14 @@ export async function startServe(app: App, options?: ServeOptions): Promise<Serv
   };
   const idleMinutes = (): number => Number(settings()?.worker.idleMinutes ?? IDLE_MINUTES);
 
-  /** The transport while it runs. Until it is started nothing is said of it: a request answered meanwhile is answered as a server answers where nothing runs. */
-  let running: TransportHandle | null = null;
+  /** The transports while they run, the one in force first. Until they are started nothing is said of them: a request answered meanwhile is answered as a server answers where nothing runs. */
+  const running = new Map<string, TransportHandle>();
+  /** Whether the transports were started. Until then health is given none, as a command is given none: the server listens first, and a role that names a transport must not be said unstarted while it is still starting. */
+  let transportsStarted = false;
+  /** The state of the transport in force; until it is started, and after a stop, the state of one that runs nothing. */
+  const inForce = (): TransportState => running.get(id)?.state() ?? { id, running: [], lastExit: null, lastError: null };
+  /** The state of every transport that runs, the one in force first; until they are started, that of the one in force alone, as it is given by `inForce`. */
+  const states = (): TransportState[] => (running.size === 0 ? [inForce()] : [...running.values()].map((one) => one.state()));
 
   const healthInput = (): HealthInput => {
     const inForce = settings();
@@ -117,7 +139,8 @@ export async function startServe(app: App, options?: ServeOptions): Promise<Serv
       idleMinutes: Number(inForce?.worker.idleMinutes ?? IDLE_MINUTES),
       transportId: inForce === null ? null : String(inForce.transport.id),
       registeredTransports: app.transports.ids(),
-      transport: running === null ? null : running.state(),
+      transport: running.get(id)?.state() ?? null,
+      transports: transportsStarted ? states() : undefined,
       following: app.engine.following(),
       validated: app.validators.roles(),
       configs,
@@ -128,7 +151,8 @@ export async function startServe(app: App, options?: ServeOptions): Promise<Serv
   const health = (): Health => assessHealth(ctx, healthInput(), app.modules.healthChecks);
   const views: HttpViews = {
     health,
-    transport: (): TransportState => (running === null ? { id, running: [], lastExit: null, lastError: null } : running.state()),
+    transport: inForce,
+    transports: states,
     workers: () => parts.workers.list(),
     usage: (filter) => usageSummary(ctx, filter),
   };
@@ -212,11 +236,13 @@ export async function startServe(app: App, options?: ServeOptions): Promise<Serv
         started.timers = false;
         if (at) stopTimers();
       },
-      // Its children are stopped by their handles, and none is left when this returns (§6.12).
+      // Their children are stopped by their handles, and none is left when this returns (§6.12). Every transport is stopped, even when the stop of one fails: one left looking would lease for a server that is gone. The first error is the one said.
       async () => {
-        const transport = running;
-        running = null;
-        await transport?.stop();
+        const started = [...running.values()];
+        running.clear();
+        const stopped = await Promise.allSettled(started.map((one) => one.stop()));
+        const fault = stopped.find((one): one is PromiseRejectedResult => one.status === "rejected");
+        if (fault !== undefined) throw fault.reason;
       },
       async () => {
         const at = started.engine;
@@ -259,7 +285,9 @@ export async function startServe(app: App, options?: ServeOptions): Promise<Serv
     // 3. What works under the server, in the order of §7.13.
     await app.engine.start();
     started.engine = true;
-    running = definition.start({ ctx, queue: app.queue, env: app.env });
+    // The one in force first. What a headless transport leases by role is asked of the roles as they stand at every look (§6.12).
+    for (const definition of definitions) running.set(definition.id, definition.start({ ctx, queue: app.queue, env: app.env, serving: () => servingOf(rolesNow(), definition.id, id) }));
+    transportsStarted = true;
     stopTimers = app.timers.start();
     started.timers = true;
     stopSweep = createHealthSweep(ctx, app.queue, { idleMinutes }).start();

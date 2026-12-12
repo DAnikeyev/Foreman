@@ -444,7 +444,7 @@ A job is **ready** when it is `queued` and its `availableAt` is not after now.
 
 1. It ends the leases that ran out (`expire`, §6.2.7).
 2. It finds the oldest ready tick and the oldest ready task. Oldest is by `createdAt`, then `id`; within a kind, a job that a timer queued goes after the others, so what the operator or a role asked for is served first.
-3. A filter narrows both: `role` keeps only jobs of that role; `kind` keeps only that kind.
+3. A filter narrows both: `role` keeps only jobs of that role; `kind` keeps only that kind; `roles` keeps only jobs of those roles, and `exceptRoles` no job of them (§6.12). A job that has no role, which no ready job has, is left by the second list and never taken by the first.
 4. One candidate: it is leased. Two: **the kind that was leased last goes second.** The kind leased is kept in `queue_state.lastKind`, so workers in different processes alternate on one ledger. Nothing was ever leased (`lastKind` is null): **the tick goes first**, because a tick holds a run that goes on only through it. This is the fairness rule: a busy pipeline never starves the roles, and a busy role never starves the pipeline. The most a ready job waits behind the other kind is one lease.
 5. None: `null`.
 
@@ -1176,9 +1176,16 @@ export interface TransportState {
 
 **The registry.** `TransportRegistry` (`createTransportRegistry`): `add(definition)`, `get(id)`, `ids()`. An id twice is refused. The composition root adds `bridge` first, then one headless transport for each entry of `transports.json`.
 
-**The transport in force** is one setting, `transport.id` (§6.23): default `bridge`. The server starts that one and no other. It is one for the whole company in version 0.
+**The transport in force** is one setting, `transport.id` (§6.23): default `bridge`. It serves every role that names no transport of its own.
 
-**A transport a role names.** A role may say which transport its jobs are meant for, with `transport` in `roles.json` (§6.5.4, D95): `bridge`, or the id of an entry of `transports.json`. The field is checked wherever the file is read, against the ids of `transports.json` as they stand at that moment (its ids are read with the role, whenever a role names a transport; the rest of that file is read when a process starts, D43), and it is shown: the roles card says of each role which transport it names, and the drawer of a job of the role says the same; `roles[{i}].transport` of the state document (§6.19) is the id, or null where none is named. Which transport takes a job is still the one in force: a transport that a role names and that is not the one in force is started by nothing, and leases nothing.
+**A transport a role names.** A role may say which transport its jobs are meant for, with `transport` in `roles.json` (§6.5.4, D95): `bridge`, or the id of an entry of `transports.json`. The field is checked wherever the file is read, against the ids of `transports.json` as they stand at that moment (its ids are read with the role, whenever a role names a transport; the rest of that file is read when a process starts, D43), and it is shown: the roles card says of each role which transport it names, and the drawer of a job of the role says the same; `roles[{i}].transport` of the state document (§6.19) is the id, or null where none is named. 
+**Which transport takes a job** (D96): the one its role names, else the one in force.
+
+- The server starts the one in force and every transport that a role names, and no other (`transportsInUse`, §7.5), the one in force first. Each is registered, for a role may name `bridge` or an entry of `transports.json` alone. Which ones those are is read when the server starts (D83): a role that names, after that, a transport the server did not start is the finding `transport.unstarted` (§6.20), and its fix is a restart.
+- A headless transport that is not in force leases only the jobs of the roles that name it. The one in force leases every job but theirs, whether or not the transport they name runs: a role's naming means the same whatever is in force.
+- Which roles a transport serves is asked of the roles file at every look of the transport (`serving` of `TransportDeps`, §7.7): a role that comes to name a transport, or stops naming one, is served as the file says from its next look on. A file that has become wrong is not guessed from. The roles as they could last be read go on serving, and health says what is wrong with the file: a fault of `roles.json` stops no work that goes on.
+- A session is not held to it. `tick next`, `worker` and the page lease as they always did.
+- Health and the health card list each transport with its state and the roles it serves (§6.20, §6.19).
 
 **The transport watches the queue; nothing calls a transport.** A transport leases through `queue.leaseNext`, so the fairness rule holds for it, and the pipeline only puts ticks in the queue and waits for their status (§6.3.2). No area but the composition root knows a transport.
 
@@ -1187,7 +1194,7 @@ export interface TransportState {
 **A headless transport** runs the worker program that `transports.json` names, one child per job, `concurrency` at a time:
 
 1. At its start it ends what an earlier process left: every job `leased` under its own id with no child is failed with `the server stopped during the job` (J5 or J6). One serve process runs for a company (D30 in §8), so the lease can only be a leftover.
-2. At every look, and when the queue changes in this process: it stops the child of a job whose `cancelRequested` is set; and while fewer than `concurrency` children run, it leases the next ready job as a worker named by its id.
+2. At every look, and when the queue changes in this process: it stops the child of a job whose `cancelRequested` is set; and while fewer than `concurrency` children run, it leases the next ready job of the roles it serves as a worker named by its id.
 3. For a job it writes the whole prompt to `{paths.prompts}/{jobId}-{attempt}.txt` and starts `{command}` with the placeholders filled: `{node}`, `{root}`, `{promptFile}`, `{prompt}`, `{job}`. The child runs in `cwd`, with the `env` of the transport added to the environment the transport was given (`process.env` unless the composition root gives one). The transport calls the spawner with `windowsHide: true` and `shell: false` in the options, whatever the spawner is, so a fake sees them (§7.7, `SpawnOptions`). It keeps the last 20 lines the child wrote.
 4. It waits for the child to exit, for the moment 10 s before the lease ends, or for `stop()`.
 5. Then one of:
@@ -1554,7 +1561,7 @@ In the line of `status`, `address` is the URL of the page (§6.21) or null, and 
 export interface StateDocument {
   now: string;
   app: { pid: number; startedAt: string; uptimeSeconds: number; root: string; version: string };
-  /** `wake` says whether `commands.wake` is in `company.json` (§6.12): the page offers **Wake a worker** only then. */
+  /** Whether `commands.wake` is given in company.json (§6.12): the page shows **Wake a worker** only then. */
   company: { name: string; wake: boolean };
   settings: Settings;
   health: Health;
@@ -1565,6 +1572,8 @@ export interface StateDocument {
   roles: RoleView[];
   timers: TimerRow[];
   transport: TransportState;
+  /** Every transport the server runs, the one in force first (§6.12); `transport` is the first of them. */
+  transports: TransportState[];
   workers: WorkerView[];
   /** At most 200, newest first. */
   events: EventRow[];
@@ -1611,7 +1620,7 @@ export interface WorkerView {
 }
 ```
 
-The kernel's keys are `now`, `app`, `company`, `settings`, `health`, `jobs`, `runs`, `roles`, `timers`, `transport`, `workers`, `events` and `cards`: a slice may not take any of these names. `app` is what the server says of itself: its pid, when it started, for how many seconds it has run, the root and the version.
+The kernel's keys are `now`, `app`, `company`, `settings`, `health`, `jobs`, `runs`, `roles`, `timers`, `transport`, `transports`, `workers`, `events` and `cards`: a slice may not take any of these names. `app` is what the server says of itself: its pid, when it started, for how many seconds it has run, the root and the version. `transport` is the state of the transport in force, as before; `transports` is every transport the server runs, the one in force first, each with the jobs that run under it (§6.12) — the roles each serves are in `health.transports`.
 
 The board's order, for `jobs` and for `GET /api/jobs`: first the ready `queued` jobs, ticks and tasks together, by `createdAt` then `id`, a job a timer queued after the others of its kind, and, between a tick and a task of one moment, the tick; then `queued` jobs in a backoff, by `availableAt`; then `parked`; then `leased`, oldest first; then `open`, oldest first; then the ended, newest first by `doneAt`. The first group is the order of §6.2.4 before anything was ever leased (`lastKind` is null): what the board shows first is what the first leases take. The board never changes with a lease; a lease after the first follows the kind leased last (§6.2.4), so it can take the other kind first.
 
@@ -1628,13 +1637,23 @@ export interface Finding {
   fix: string;
 }
 
+/** One transport the server here runs, and the roles whose jobs it serves (§6.12). */
+export interface TransportRun extends TransportReport {
+  /** Whether it is the one in force: the first of the transports the server here runs. */
+  inForce: boolean;
+  /** The roles whose jobs it serves, in the order of `roles.json`: those that name it and, for the one in force, those that name none. */
+  roles: string[];
+}
+
 export interface Health {
   /** "problem" with a problem, else "warning" with a warning, else "ok". */
   status: "ok" | "warning" | "problem";
   /** The problems first, then the warnings, then the informations; in the order of the codes. */
   findings: Finding[];
-  /** Null when no server runs here. */
+  /** The transport in force; null when no server runs here. */
   transport: TransportReport | null;
+  /** Every transport the server here runs, the one in force first; empty when no server runs here. */
+  transports: TransportRun[];
   queue: {
     ready: number;
     leased: number;
@@ -1655,6 +1674,11 @@ export interface HealthInput {
   registeredTransports: string[];
   /** The state of the transport in force; null when no server runs here. */
   transport: TransportReport | null;
+  /**
+   * §6.12: every transport the server here runs, the one in force first. Undefined when no server
+   * runs here, and then nothing is said of a transport nobody started.
+   */
+  transports?: readonly TransportReport[];
   /** The ids of the runs the server here follows: their owner is alive. */
   following: string[];
   /** The roles that have a validator of their own. */
@@ -1675,6 +1699,7 @@ export interface HealthInput {
 | `config.invalid` | problem | A config file cannot be read or fails its rules | The `ConfigError`'s message | `Fix the file the message names.` |
 | `ledger.locked` | problem | Doctor only: the ledger cannot be opened | `the ledger cannot be opened: {message}` | `Close what holds it, or wait.` |
 | `transport.unknown` | problem | `transportId` is not one of `registeredTransports` | `The transport "{id}" is not registered; the registered ones are {list or "none"}.` | `{cli} settings set transport '{"id":"bridge"}'` |
+| `transport.unstarted` | problem | A role names a transport that the server here did not start: it was named after the server started (§6.12). The first such role of the file is named | `Role {role} names the transport "{id}", which the server did not start: the transports a role names are read when the server starts.` | `Restart the server: {cli} stop, then {cli} start` |
 | `worker.absent` | problem | The oldest ready job has waited `idleMinutes` or more, and no worker visited since it became ready | `No worker has come for {m} min: {job} ({title}) has waited since {at}.` | `Start a worker: {workerCommand}` |
 | `job.stuck` | problem | A job is `leased` and its lease ran out more than 60 s ago: nothing sweeps the queue | `{job} is with {worker} but its lease ran out at {at}: nothing sweeps the queue.` | `Start the server: {cli} start` |
 | `run.ownerless` | problem | A run is `running`, its owner is gone (§6.3.5), and no server here follows it | `Run {run} is marked running but its owner is gone (pid {pid or "none"}, last heartbeat {at or "never"}).` | `Start the server and it resumes: {cli} start` |
@@ -1684,7 +1709,7 @@ export interface HealthInput {
 | `job.failed` | warning | A task is `failed` | `{job} ({title}) failed after {n} attempts: {error}.` | `Read it in the drawer, then: {cli} job retry {job}` |
 | `run.failed` | warning | The newest run is `failed` | `Run {run} failed at stage {stage}: {error}.` | `{cli} run retry {run}` |
 | `timer.error` | warning | A timer has a `lastError` | `Timer {id} failed at {at}: {error}.` | `Fix the cause, then: {cli} timer fire {id}` |
-| `transport.failed` | warning | The transport's last child exited with a code other than 0 | `The worker program "{id}" exited with code {code} at {at}: {tail}.` | `Run its command by hand from the root.` |
+| `transport.failed` | warning | The last child of a transport exited with a code other than 0; of several transports, the exit that ended first is named | `The worker program "{id}" exited with code {code} at {at}: {tail}.` | `Run its command by hand from the root.` |
 | `server.absent` | warning | Doctor only: nothing answers on the port | `The server is not running on {address}.` | `{cli} start` |
 | `run.waiting` | info | A run is `waiting` | `Run {run} waits for you at stage {stage} since {at}.` | `{cli} run continue {run}, or {cli} run reject {run}` |
 | `todo.open` | info | To-dos are open | `{n} to-do(s) wait for you; the oldest since {at}.` | `Open the page, or: {cli} job list --kind todo` |
@@ -1696,7 +1721,7 @@ Then the findings of the modules' health checks, in the order of their registrat
 
 **The sweep.** The server sweeps every 30 s (`createHealthSweep`, §7.8). A sweep first ends the leases that ran out (`queue.expire()`, §6.2.7), so a lease never runs out unnoticed while the server runs. Then comes the to-do for the worker that did not: when the oldest ready job has waited `worker.idleMinutes` or more and no worker visited since it became ready, it opens one to-do, once for that job: title `No worker has come for {job} ({title}) for {m} min`, note `Start a worker: {workerCommand}`, origin `health`, `parentId` the job, `onceKey` `nobody-came:{job}` (§6.2.11).
 
-**Doctor** is `assessHealth` on the ledger (no server needed: `following` is empty) plus one probe of `http://127.0.0.1:{port}/api/health`, turned into a finding by `serverFinding`: nothing answers, `server.absent`; this company's server answers, nothing; anything else, `server.foreign`, with `{what}` one of `Foreman of another company ({other root})` or `another program`. The answer is this company's only by the rule of §6.21: an `app.root` that is not absolute is `another program`, and one that names the folder by a link is this company's. The port is the one a launcher command asks (§6.21); when there is none, `doctor` probes nothing and makes neither `server.absent` nor `server.foreign`.
+**Doctor** is `assessHealth` on the ledger (no server needed: `following` is empty and `transports` undefined, so a command says nothing of a transport nobody started) plus one probe of `http://127.0.0.1:{port}/api/health`, turned into a finding by `serverFinding`: nothing answers, `server.absent`; this company's server answers, nothing; anything else, `server.foreign`, with `{what}` one of `Foreman of another company ({other root})` or `another program`. The answer is this company's only by the rule of §6.21: an `app.root` that is not absolute is `another program`, and one that names the folder by a link is this company's. The port is the one a launcher command asks (§6.21); when there is none, `doctor` probes nothing and makes neither `server.absent` nor `server.foreign`.
 
 ### 6.21 The launcher
 
@@ -1818,7 +1843,7 @@ The field of a section that is missing from the ledger has its default. The sect
 
 **The section `transport`** is checked against the transports that are registered: `transportSettings(isRegistered)` is made with the ids of the registry, `bridge` first. Its `validate` refuses an id that `isRegistered` does not know, and it runs at a write alone (D82): a `settings set transport`, or a change from the page, with such an id is refused and nothing is written. A value that is not registered any more (a transport removed from the file after it was written) is given by `readSettings` as it is: it is not an error of `settings`, and health says so (`transport.unknown`, §6.20), so that the page opens to let the operator change it.
 
-**What is true while a server runs.** A server reads some settings when it starts and goes on with what it read; a change made while it runs reaches the next start alone. A field says so with `whileRunning`, a sentence: the transport's `id` is the one field of the kernel that has it, `The transport in force changes at the next start of the server: the one it started with goes on until then.` The page is the server's own, so the settings card shows the sentence beside the field whenever it is read (§6.15). `settings set` asks the launcher's probe (§6.21) when the JSON names a field that has one, and only then: while the server of this company answers, its line has `note`, the sentences of the fields named, a space between two; with no server to ask, no server answering, another program's or another company's server on the port, or a probe that fails, the line is `{ ok: true, settings }` as it is for every section — the setting is written before the probe is asked, and a probe that fails is no fault of the command. A module's field may have one too: the registry refuses a `whileRunning` that is not a text.
+**What is true while a server runs.** A server reads some settings when it starts and goes on with what it read; a change made while it runs reaches the next start alone. A field says so with `whileRunning`, a sentence: the transport's `id` is the one field of the kernel that has it, `The transport in force changes at the next start of the server: the one it started with goes on until then. A transport that a role comes to name is started at the next start too.` The page is the server's own, so the settings card shows the sentence beside the field whenever it is read (§6.15). `settings set` asks the launcher's probe (§6.21) when the JSON names a field that has one, and only then: while the server of this company answers, its line has `note`, the sentences of the fields named, a space between two; with no server to ask, no server answering, another program's or another company's server on the port, or a probe that fails, the line is `{ ok: true, settings }` as it is for every section — the setting is written before the probe is asked, and a probe that fails is no fault of the command. A module's field may have one too: the registry refuses a `whileRunning` that is not a text.
 
 ### 6.24 The events
 
@@ -2343,6 +2368,7 @@ Nothing in `src`. Node built-ins in the tests.
 
 ```ts
 // path: src/jobs/types.ts
+import type { Dir } from "node:fs";
 import type { Ctx } from "../core/index.ts";
 
 export type JobKind = "tick" | "task" | "todo";
@@ -2446,6 +2472,10 @@ export interface LeaseOptions {
   worker: string;
   role?: string;
   kind?: "tick" | "task";
+  /** §6.12: only the jobs of these roles. An empty list leases nothing. */
+  roles?: readonly string[];
+  /** §6.12: no job of these roles. */
+  exceptRoles?: readonly string[];
 }
 
 export interface JobFilter {
@@ -2720,6 +2750,7 @@ Foundation only. The routine and the schedules of the roles are definitions that
 |---|---|
 | `src/roles/types.ts` | The declarations below |
 | `src/roles/config.ts` | `createRoles`: `roles.json` read and checked on every call (§6.5.4), the transport a role names against the ids of `transports.json` (§6.12) |
+| `src/roles/transport.ts` | `servingTransport`, `transportsInUse`, `rolesServed`: which transport serves a role, which transports a server starts, and the roles each serves (§6.12) |
 | `src/roles/prompt.ts` | `buildTaskPrompt`, `buildTickPrompt`, `previousReport`, `hasAuthority`, `reportPath`, the caps |
 | `src/roles/tasks.ts` | `createTask`, `roleTimers` |
 | `src/roles/report.ts` | The report protocol: `createReportHandlers`, `reportProtocol` |
@@ -2864,6 +2895,14 @@ export type * from "./types.ts";
 export function createRoles(ctx: Ctx): Roles;
 /** The roles as the page and the commands list them (§6.19). */
 export function roleViews(ctx: Ctx, queue: Queue, timers: Timers): RoleView[];
+/** A role as far as its transport goes: the transport it names, or nothing. */
+export type NamesTransport = { readonly transport?: string | null };
+/** The transport that serves a role: the one it names, else the one in force; null when none is known. */
+export function servingTransport(role: NamesTransport, inForce: string | null): string | null;
+/** The one in force and every one a role names, each once, the one in force first: the transports a server starts. */
+export function transportsInUse(roles: readonly NamesTransport[], inForce: string): string[];
+/** The roles whose jobs a transport serves, in the order of the roles: those that name it and, for the one in force, those that name none. */
+export function rolesServed(roles: readonly (NamesTransport & { readonly id: string })[], id: string, inForce: string | null): string[];
 /** Fills `<day>`, `<job>` and `<role>` in a path; `at` is when the job was queued. */
 export function reportPath(roleId: string, path: string, at: number, jobId: string): string;
 /** §6.6.5: the newest done task of the role whose report is still there. */
@@ -3183,7 +3222,7 @@ Foundation; jobs (`Queue`); timers (`TimerDefinition`); roles (`createRoles`, `b
 | `src/transports/types.ts` | The declarations below |
 | `src/transports/registry.ts` | `createTransportRegistry`, `createBridgeTransport`, the two settings sections |
 | `src/transports/config.ts` | `loadTransports`: `transports.json` read and checked (§6.5.6); `readWakeCommand`: `commands.wake` of `company.json`, read by the rules of every command line (§6.12) |
-| `src/transports/headless.ts` | `createHeadlessTransport`: the loop of §6.12, which watches the queue and fills the free places; `DEFAULT_TRANSPORT_LOOK_MS`, `DEFAULT_LEASE_MARGIN_MS` |
+| `src/transports/headless.ts` | `createHeadlessTransport`: the loop of §6.12, which watches the queue and fills the free places; `DEFAULT_TRANSPORT_LOOK_MS`, `DEFAULT_LEASE_MARGIN_MS`; `servingOf`: what a transport leases by role when several run |
 | `src/transports/attempt.ts` | The attempt of one job of a headless transport: its prompt file, its child, and the ways the attempt ends (§6.12, steps 3 to 6) |
 | `src/transports/child.ts` | `spawnChild`: a child started over node:child_process with no shell and no window, at the head of a process group where there are groups, stopped with everything it started; `Tail`: the last lines a child wrote |
 | `src/transports/worker.ts` | `createWorkerSteps`: the worker loop of §6.13, the `workers` table |
@@ -3228,6 +3267,12 @@ export interface SpawnOptions {
 /** node:child_process `spawn` unless a test gives a fake. It is called with `windowsHide: true` and `shell: false`, whatever it is. */
 export type Spawner = (file: string, args: string[], options: SpawnOptions) => SpawnedChild;
 
+/** What a headless transport leases by role when several run (§6.12), as the composition root says at every look: the roles whose jobs it takes, or those whose jobs it leaves to another. Neither: every job. */
+export interface TransportServing {
+  roles?: readonly string[];
+  exceptRoles?: readonly string[];
+}
+
 export interface TransportDeps {
   ctx: Ctx;
   queue: Queue;
@@ -3243,6 +3288,8 @@ export interface TransportDeps {
   marginMs?: number;
   /** The transport's log; stderr unless given. */
   log?(line: string): void;
+  /** §6.12: what it leases by role, asked at every look — the roles may have changed since the last. Left out: every job. */
+  serving?(): TransportServing;
 }
 
 export interface TransportHandle {
@@ -3357,6 +3404,8 @@ export type * from "./types.ts";
 
 export const DEFAULT_TRANSPORT_LOOK_MS: number;
 export const DEFAULT_LEASE_MARGIN_MS: number;
+/** §6.12: what the headless transport `id` leases of the roles as they are. One that is not in force takes the roles that name it; the one in force takes every role but those that name another. */
+export function servingOf(roles: readonly (NamesTransport & { readonly id: string })[], id: string, inForce: string): TransportServing;
 /** The text of §6.14, for a company without the file. */
 export const DEFAULT_AUTOMATION_PROMPT: string;
 /** The section "transport" of §6.23; its `validate` refuses an id that `isRegistered` does not know, at a write alone. */
@@ -3383,7 +3432,7 @@ export function wakeWorkerOf(ctx: Ctx, options?: WakeOptions): WakeWorker | null
 
 #### What transports calls
 
-Foundation; jobs (`Queue`). No transport is called by the pipeline: it watches the queue. `wakeWorkerOf` is called by the composition root alone (§7.13), which hands the function it gives to http as `wakeWorker`: http is given that function, and makes no wake of its own.
+Foundation; jobs (`Queue`); roles, for `rolesServed`, by which a transport knows the roles it serves (§7.5). No transport is called by the pipeline: it watches the queue. `wakeWorkerOf` is called by the composition root alone (§7.13), which hands the function it gives to http as `wakeWorker`: http is given that function, and makes no wake of its own.
 ### 7.8 health: health and doctor
 
 **Step 4. Paths: `src/health`, `test/health`.**
@@ -3425,13 +3474,23 @@ export interface TransportReport {
   lastError: string | null;
 }
 
+/** One transport the server here runs, and the roles whose jobs it serves (§6.12). */
+export interface TransportRun extends TransportReport {
+  /** Whether it is the one in force: the first of the transports the server here runs. */
+  inForce: boolean;
+  /** The roles whose jobs it serves, in the order of `roles.json`: those that name it and, for the one in force, those that name none. */
+  roles: string[];
+}
+
 export interface Health {
   /** "problem" with a problem, else "warning" with a warning, else "ok". */
   status: "ok" | "warning" | "problem";
   /** The problems first, then the warnings, then the informations; in the order of the codes. */
   findings: Finding[];
-  /** Null when no server runs here. */
+  /** The transport in force; null when no server runs here. */
   transport: TransportReport | null;
+  /** Every transport the server here runs, the one in force first; empty when no server runs here. */
+  transports: TransportRun[];
   queue: {
     ready: number;
     leased: number;
@@ -3459,6 +3518,11 @@ export interface HealthInput {
   registeredTransports: string[];
   /** The state of the transport in force; null when no server runs here. */
   transport: TransportReport | null;
+  /**
+   * §6.12: every transport the server here runs, the one in force first. Undefined when no server
+   * runs here, and then nothing is said of a transport nobody started.
+   */
+  transports?: readonly TransportReport[];
   /** The ids of the runs the server here follows: their owner is alive. */
   following: string[];
   /** The roles that have a validator of their own. */
@@ -3503,11 +3567,11 @@ export function serverFinding(ctx: Ctx, port: number, answer: unknown): Finding 
 export function createHealthSweep(ctx: Ctx, queue: Queue, options: { idleMinutes: () => number }): HealthSweep;
 ```
 
-`assessHealth` reads `pipeline.json` and `transports.json` through `input.configs`, because pipeline and transports are of its own step. The composition root gives it `loadPipelines` and `loadTransports`. For the same reason health knows the transport in force, the transports registered and whether the owner of a run is alive only through `HealthInput`: `transportId`, `registeredTransports`, `staleMs` and `alive` (§7.13).
+`assessHealth` reads `pipeline.json` and `transports.json` through `input.configs`, because pipeline and transports are of its own step. The composition root gives it `loadPipelines` and `loadTransports`. For the same reason health knows the transport in force, the transports registered and whether the owner of a run is alive only through `HealthInput`: `transportId`, `registeredTransports`, `staleMs` and `alive` (§7.13); and the transports the server runs through `transport` and `transports`, the one in force first. Of the roles file, read lightly (`roleTransports`: the id and the transport each role names), and of those transports, it says which roles each serves (`rolesServed` of roles) and whether a role names one that nobody started.
 
 #### What health calls
 
-Foundation; the tables of §6.1 through `query`; jobs for the type `Job` and the `Queue` of the sweep. Nothing of pipeline, of transports or of usage, which are of its own step: what it needs of them comes in `HealthInput`.
+Foundation; the tables of §6.1 through `query`; jobs for the type `Job` and the `Queue` of the sweep; roles, for the rule of which transport serves a role (`servingTransport`, `rolesServed`, §7.5). Nothing of pipeline, of transports or of usage, which are of its own step: what it needs of them comes in `HealthInput`.
 ### 7.9 usage: the usage per job
 
 **Step 4. Paths: `src/usage`, `test/usage`.**
@@ -3626,7 +3690,7 @@ import type { JobView, Queue } from "../jobs/index.ts";
 import type { RunView } from "../pipeline/index.ts";
 import type { RoleView } from "../roles/index.ts";
 import type { TimerRow, Timers } from "../timers/index.ts";
-import type { TransportState, WorkerView } from "../transports/index.ts";
+import type { TransportState, WakeWorker, WorkerView } from "../transports/index.ts";
 import type { UsageSummary } from "../usage/index.ts";
 
 /** HTML built with the kernel's `html` tag or `raw` (§7.12): the only text a card may put on the page. */
@@ -3635,7 +3699,7 @@ export type Html = string & { readonly kind: "html" };
 export interface StateDocument {
   now: string;
   app: { pid: number; startedAt: string; uptimeSeconds: number; root: string; version: string };
-  /** `wake` says whether `commands.wake` is in `company.json` (§6.12): the page offers **Wake a worker** only then. */
+  /** Whether `commands.wake` is given in company.json (§6.12): the page shows **Wake a worker** only then. */
   company: { name: string; wake: boolean };
   settings: Settings;
   health: Health;
@@ -3646,6 +3710,8 @@ export interface StateDocument {
   roles: RoleView[];
   timers: TimerRow[];
   transport: TransportState;
+  /** Every transport the server runs, the one in force first (§6.12); `transport` is the first of them. */
+  transports: TransportState[];
   workers: WorkerView[];
   /** At most 200, newest first. */
   events: EventRow[];
@@ -3732,6 +3798,8 @@ export interface StateParts {
   settings: Settings;
   health: Health;
   transport: TransportState;
+  /** Every transport the server runs, the one in force first (§6.12). */
+  transports: TransportState[];
   /** What the server says of itself. */
   app: StateDocument["app"];
   /** Every settings section in force, the kernel's and the modules': what every card is given (§6.15). */
@@ -3744,6 +3812,8 @@ export interface HttpViews {
   /** The health document, as the server here sees it. */
   health: () => Health;
   transport: () => TransportState;
+  /** Every transport the server runs, the one in force first (§6.12). */
+  transports: () => TransportState[];
   /** The workers the ledger knows (§6.19). */
   workers: () => WorkerView[];
   usage: (filter: { days: number; jobId?: string; role?: string; worker?: string }) => UsageSummary;
@@ -4048,7 +4118,7 @@ export const KERNEL_MODULES: Module[];
 
 | Module | Its main card (`order`) | What the card holds | Its drawer card |
 |---|---|---|---|
-| `health` | Health (10) | The status and every finding with its fix; the transport, the workers and the queue of §6.20; Stop server (`POST /api/stop`) | none |
+| `health` | Health (10) | The status and every finding with its fix; the transports, each with the roles it serves (§6.12), the workers and the queue of §6.20; Stop server (`POST /api/stop`) | none |
 | `board` | The board (20) | Four columns, **Queued**, **Running**, **For you**, **Done**, of §6.19's jobs, at most 50 a column; on a job: **Take** (`POST /api/jobs/{id}/lease` as the worker `page`, then copy `job.prompt` of the answer), Cancel, Retry, Park on a task and never on a tick (§6.2.10), and Done on a to-do; a form for a new task (`POST /api/tasks`) and one for a new to-do (`POST /api/todos`) | `job`: the job whole, its prompt included; the transport its role names, when it names one (§6.12); and **Wake a worker** (`POST /api/jobs/{id}/wake`, §6.12) on a job that is `queued`, when the company gives `commands.wake` |
 | `runs` | Runs (30) | The newest run that is `queued`, `running` or `waiting`, with its stages (status, attempts, time, the last lines of its log), and the runs that ended; Start a run (`POST /api/runs`); on the run: Cancel, Continue, Reject, Retry | `run` |
 | `queue` | Tick queue (40) | The ticks: `leased`, then `queued`, then the last twenty that ended, each with its run, its stage, its attempts and who holds it | none |
@@ -4076,7 +4146,7 @@ Every earlier area, for its types and for what a card reads: foundation, jobs, t
 | `src/app/types.ts` | The declarations below |
 | `src/app/app.ts` | `openApp`: the one place that knows every area and puts them together |
 | `src/app/loader.ts` | Loading the company's modules from their files |
-| `src/app/serve.ts` | `startServe`: the engine, the transport in force, the timers, the sweep, the server, `server.json` |
+| `src/app/serve.ts` | `startServe`: the engine, the transports (the one in force, and every one a role names), the timers, the sweep, the server, `server.json` |
 | `src/app/server-file.ts` | `server.json` (§6.21): what a server writes of itself once it is up, what the launcher reads of it, and its removal |
 | `src/app/spawn.ts` | The `spawn` of the launcher: the server started detached and with no window, its output on the log |
 | `src/app/launcher.ts` | `launcherStart`, `launcherStop`, `launcherProbe` |
@@ -4207,16 +4277,16 @@ Every earlier area, because app is the one place that knows them all. What it do
 
 **`startServe`.** It refuses first when a server of this company answers already (§6.21); then it listens before anything is started, and a step that throws undoes what the steps before it started (D83).
 
-1. The transport in force (`transport.id` of the settings) from the registry; one that is not registered is refused: `the transport "{id}" is not registered; the registered ones are {list}`.
-2. `createHttp`: it listens now, so a port that is taken is found with nothing to undo. It is given the routes, the cards, the slices and the settings sections (the kernel's and the modules', for the settings card), the views of health, of the transport and of usage, the actions `wake` and `stop`, and `app.wakeWorker`, the wake of §6.12.
-3. `engine.start()`; the transport's `start`, given the context, the queue and `app.env`; `timers.start()`; the sweep's `start`: every 30 s the leases that ran out are ended and the to-do of §6.20 is looked for.
+1. The transports, from the registry: the one in force (`transport.id` of the settings), then every one a role names (§6.12, `transportsInUse` over the roles as `roles.json` has them), each once; one that is not registered is refused: `the transport "{id}" is not registered; the registered ones are {list}`.
+2. `createHttp`: it listens now, so a port that is taken is found with nothing to undo. It is given the routes, the cards, the slices and the settings sections (the kernel's and the modules', for the settings card), the views of health, of the transports and of usage, the actions `wake` and `stop`, and `app.wakeWorker`, the wake of §6.12.
+3. `engine.start()`; each transport's `start`, in the order of step 1, given the context, the queue, `app.env` and `serving` (§7.7), which reads the roles as they stand at every look of the transport; `timers.start()`; the sweep's `start`: every 30 s the leases that ran out are ended and the to-do of §6.20 is looked for.
 4. A listener of the queue, one of the engine and one of the timers (`onChange`) is connected to `changed()` of the handle: the page learns at once of a change made in this process (§6.17). A heartbeat and a line of a stage's log are not a change: the engine tells nothing of them.
 5. `server.json`: `{ pid, port, token, startedAt, root, version }`, written through a temporary file and a rename.
 6. The event `app.started`. `SIGINT`, `SIGTERM` and `SIGHUP` stop the server as `POST /api/stop` does.
-7. `stop()`: the server closes first and the streams end; then what step 3 started stops in the reverse of its order, the sweep, the timers, the transport (its children are stopped by their handles), the engine. Each step is waited for. The `server.json` it wrote itself is removed, and the event `app.stopped` is written when `app.started` was. It stops only what was started, so it is safe at every step, and a second call does nothing.
+7. `stop()`: the server closes first and the streams end; then what step 3 started stops in the reverse of its order, the sweep, the timers, the transports together (their children are stopped by their handles: every one is stopped, even when the stop of one fails, and the first error is the one said), the engine. Each step is waited for. The `server.json` it wrote itself is removed, and the event `app.stopped` is written when `app.started` was. It stops only what was started, so it is safe at every step, and a second call does nothing.
 8. When a step throws, `startServe` first stops what the steps before it started, as `stop()` does, and the error gets out only then. Nothing is left running: no server, no child, no timer, no engine; the ledger stays open, for `close()`. It removes no `server.json` but the one it wrote itself: when step 5 was not reached, the file is left as it was, and in a second `startServe` on the root of a server that runs it is that server's and stays. So a second `serve` on a port that is taken ends with the error line and the code 1, and nothing of it keeps running (§6.21).
 
-**Health's input.** The view of health and the doctor's call give `assessHealth` what it cannot read itself (§6.20): `idleMinutes`, from the settings; `transportId`, the `transport.id` in force, or null; `registeredTransports`, `transports.ids()`; `transport`, the state of the transport in force, or null in a command; `following`, `engine.following()`, empty in a command; `validated`, `app.validators.roles()`; `configs`, the readers of `company.json`, `roles.json`, `pipeline.json` and `transports.json`; `staleMs`, of the engine; and `alive`, that of the options.
+**Health's input.** The view of health and the doctor's call give `assessHealth` what it cannot read itself (§6.20): `idleMinutes`, from the settings; `transportId`, the `transport.id` in force, or null; `registeredTransports`, `transports.ids()`; `transport`, the state of the transport in force, or null in a command; `transports`, the state of every transport the server runs, the one in force first, undefined in a command; `following`, `engine.following()`, empty in a command; `validated`, `app.validators.roles()`; `configs`, the readers of `company.json`, `roles.json`, `pipeline.json` and `transports.json`; `staleMs`, of the engine; and `alive`, that of the options.
 
 **The launcher** is §6.21. Its probe is `GET http://127.0.0.1:{port}/api/health` with 1.5 s, on the port a launcher command asks (§6.21); `launcherProbe` says which port it asked.
 
@@ -4365,7 +4435,7 @@ The decisions the design takes, each with the alternative an operator may prefer
 
 **D28. What may a company module import?** Decision: types only, with `import type`; what it uses at runtime it receives as its `ModuleApi`: the `html` tag, the errors, the clock, the paths, `addEvent`, and `query` and `queryOne` to read (D66). Alternative: an import of the package by name at runtime, which needs a build before the example can run from the sources.
 
-**D29. How many transports are in force for a company?** Decision: one transport is in force for the whole company, a setting; a headless transport watches the queue, and the pipeline never calls a transport. Alternative: a transport for each role, which needs a field outside the ten of `roles.json`.
+**D29. How many transports are in force for a company?** Decision: one transport is in force for the whole company, a setting; a headless transport watches the queue, and the pipeline never calls a transport. Alternative: a transport for each role, which needs a field outside the ten of `roles.json`. Amended by D96: one transport is in force still; every one a role names runs beside it, and leases the jobs of the roles that name it.
 
 **D30. How many serve processes may a company have?** Decision: one serve process for a company, and `serve` refuses while one answers already (§6.21). Alternative: several, with the work divided between them.
 
@@ -4495,5 +4565,7 @@ The decisions the design takes, each with the alternative an operator may prefer
 
 **D94. What makes a health answer this company's server?** Decision: its `app.root` must be absolute and must name the company's folder as the disk names both (`sameRoot`, §7.1), so that a link to the folder is the folder and a relative path is no root at all (§6.21). Alternative: the two resolved and compared as text, which took a relative root — whatever it named from the folder the command ran in — for this company's, and did not know a link to the folder for it. An answer is anybody's who holds the port (D35), and this is the one thing about it that is looked at.
 
-**D95. May a role name its own transport?** Decision: yes, by `transport` in `roles.json` (§6.5.4): `bridge`, or the id of an entry of `transports.json`, checked wherever the file is read against the ids of that file at that moment; a role that names none goes by the one in force. The field is shown on the roles card, on the drawer of a job of the role, and in the state document. In this it only names: the one in force still takes every job, and a transport that a role names and that is not the one in force is started by nothing — that it is started, and leases the jobs of the roles that name it, is not built. Alternative: a transport for a pipeline stage, which leaves tasks out; a setting of the ledger for each role, which puts what a file can say where only the page changes it; and one transport for the whole company, which is what version 0 had, and which makes one harness and one model serve every role.
+**D95. May a role name its own transport?** Decision: yes, by `transport` in `roles.json` (§6.5.4): `bridge`, or the id of an entry of `transports.json`, checked wherever the file is read against the ids of that file at that moment; a role that names none goes by the one in force. The field is shown on the roles card, on the drawer of a job of the role, and in the state document. In this it only names: the one in force still takes every job, and a transport that a role names and that is not the one in force is started by nothing — that it is started, and leases the jobs of the roles that name it, is not built. Amended by D96: it is started, and leases the jobs of that role. Alternative: a transport for a pipeline stage, which leaves tasks out; a setting of the ledger for each role, which puts what a file can say where only the page changes it; and one transport for the whole company, which is what version 0 had, and which makes one harness and one model serve every role.
+
+**D96. Which transport takes a job when a role names one?** Decision: the one its role names, else the one in force (§6.12). The server starts the one in force and every transport that a role names, and no other, and reads which those are when it starts (D83). A headless transport that is not in force leases only the jobs of the roles that name it; the one in force leases every job but theirs, whether or not the transport they name runs. Which roles a transport serves is read from the roles file at every look of the transport; a file that has become wrong is not guessed from, and the roles as they could last be read go on serving. A session is not held to it. A role that names, after the server started, a transport it did not start is `transport.unstarted`. Alternative: the one in force takes every job, those of a role that names another transport among them, and that one takes what is left — then a role's naming means nothing whenever the one in force has a free place, and a job meant for one worker program is done by another. Alternative: a transport started the moment a role comes to name it — a start inside a server that runs, with nothing to say when it fails, where the restart is one command and health says it.
 

@@ -1,5 +1,5 @@
 // The kernel module `health` (§6.15): one card, the first of the page. It shows what health found
-// (§6.20) with the fix of every finding, and under it what runs: the transport, the workers and
+// (§6.20) with the fix of every finding, and under it what runs: the transports, the workers and
 // the queue. It is where the operator stops the server, after the page has said yes.
 
 import type { CardContext, Html, MainCard } from "../../http/index.ts";
@@ -21,20 +21,27 @@ function findings(list: readonly Finding[]): Html {
   )}</ul>`;
 }
 
-/** The transport in force, as the server sees it: what runs under it, how the last child ended, and its last error. */
-function transport(state: Readonly<CardContext["state"]>): Html {
-  const { transport: inForce } = state;
-  const exit = inForce.lastExit;
-  return html`<p class="small">${inForce.id}${
-    inForce.running.length === 0
-      ? NOTHING
-      : html`: ${joined(
-          inForce.running.map((one) => html`${opener("job", one.jobId, one.jobId)} since ${moment(one.startedAt)}`),
-          ", ",
-        )}`
-  }<br />${exit === null ? "It started no job yet." : html`Last exit: ${exit.jobId} with code ${exit.code ?? "none"} at ${moment(exit.at)}`}${
-    inForce.lastError === null ? NOTHING : html`<br /><span class="bad">${inForce.lastError}</span>`
-  }</p>${exit !== null && exit.tail !== "" ? html`<pre>${exit.tail}</pre>` : NOTHING}`;
+/** The transports the server runs, the one in force first (§6.12): of each, whether it is in force and the roles it serves, what runs under it, how its last child ended, and its last error. */
+function transports(state: Readonly<CardContext["state"]>, health: Health): Html {
+  return html`${state.transports.map((run) => {
+    const exit = run.lastExit;
+    // What health says of it (§6.20): the roles are read there, with the file as it is now.
+    const shown = health.transports.find((one) => one.id === run.id);
+    return html`<p class="small">${run.id}${
+      shown === undefined
+        ? NOTHING
+        : html` (${shown.inForce ? "in force; " : ""}it serves ${shown.roles.length === 0 ? "no role" : shown.roles.join(", ")})`
+    }${
+      run.running.length === 0
+        ? NOTHING
+        : html`: ${joined(
+            run.running.map((one) => html`${opener("job", one.jobId, one.jobId)} since ${moment(one.startedAt)}`),
+            ", ",
+          )}`
+    }<br />${exit === null ? "It started no job yet." : html`Last exit: ${exit.jobId} with code ${exit.code ?? "none"} at ${moment(exit.at)}`}${
+      run.lastError === null ? NOTHING : html`<br /><span class="bad">${run.lastError}</span>`
+    }</p>${exit !== null && exit.tail !== "" ? html`<pre>${exit.tail}</pre>` : NOTHING}`;
+  })}`;
 }
 
 /** The workers the ledger knows: when each came last, the sitting each is in, and the jobs each holds. */
@@ -64,8 +71,8 @@ function body(context: CardContext): Html {
   const { health } = context.state;
   return html`<p>${pill(health.status)}</p>
     ${findings(health.findings)}
-    <h3>The transport</h3>
-    ${transport(context.state)}
+    <h3>${context.state.transports.length > 1 ? "The transports" : "The transport"}</h3>
+    ${transports(context.state, health)}
     <h3>The workers</h3>
     ${workers(context.state)}
     <h3>The queue</h3>

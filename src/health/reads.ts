@@ -265,13 +265,26 @@ export function erroredTimer(ledger: Ledger): ErroredTimer | undefined {
 
 // ---- the roles ----
 
+/** A role of `roles.json` as health needs it: its id, and the transport it names — null where it names none (§6.12). */
+export interface RoleTransport {
+  id: string;
+  transport: string | null;
+}
+
 /**
- * The ids of the roles of `roles.json`, in the order of the file. Only the ids are read: whether the
- * file is right is for its reader to say (`ConfigReader`), and the area of roles is not health's to
- * call. Throws ConfigError when the file holds no JSON.
+ * The roles of `roles.json` with the transport each names, in the order of the file. Only that is
+ * read: whether the file is right is for its reader to say (`ConfigReader`), and the area of roles is
+ * not health's to call. Throws ConfigError when the file holds no JSON.
  */
-export function roleIds(ctx: Ctx): string[] {
+export function roleTransports(ctx: Ctx): RoleTransport[] {
   const raw = readJsonFile(ctx.paths.roles, ROLES_FILE);
   if (!isRecord(raw) || !Array.isArray(raw.roles)) return [];
-  return raw.roles.flatMap((entry: unknown) => (isRecord(entry) && typeof entry.id === "string" ? [entry.id] : []));
+  return raw.roles.flatMap((entry: unknown) =>
+    isRecord(entry) && typeof entry.id === "string" ? [{ id: entry.id, transport: typeof entry.transport === "string" ? entry.transport : null }] : [],
+  );
+}
+
+/** The ids of the roles of `roles.json`, in the order of the file. */
+export function roleIds(ctx: Ctx): string[] {
+  return roleTransports(ctx).map((role) => role.id);
 }
