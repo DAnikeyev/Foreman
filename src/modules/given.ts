@@ -111,6 +111,8 @@ export function checkSettings(section: unknown, module: string): string {
       if (limit !== undefined && (typeof limit !== "number" || !Number.isFinite(limit))) return refuse(`${named}: ${name} must be a number`, limit);
     }
     if (given.options !== undefined && !(Array.isArray(given.options) && given.options.every(isSaying))) return refuse(`${named}: options must be an array of texts`, given.options);
+    // A sentence that is no text would be shown on the page as it stood.
+    if (given.whileRunning !== undefined && !isSaying(given.whileRunning)) return refuse(`${named}: whileRunning must be a text, or left out`, given.whileRunning);
     defaultFits(given as unknown as FieldDef, place);
   });
   if (section.validate !== undefined && typeof section.validate !== "function") return refuse(`${said}: validate must be a function, or left out`, section.validate);

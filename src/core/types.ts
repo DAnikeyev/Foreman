@@ -89,6 +89,12 @@ export interface FieldDef {
   /** Of string: the only values allowed. */
   options?: string[];
   about?: string;
+  /**
+   * What is true of the field while a server of the company runs, because a server reads the field
+   * when it starts and goes on with what it read (§6.23). The page is the server's own, so it shows
+   * the sentence beside the field; `settings set` gives it as `note` when a server answers.
+   */
+  whileRunning?: string;
   default: boolean | number | string | string[] | number[];
 }
 

@@ -39,7 +39,10 @@ function sectionForm(context: CardContext, section: SettingsSection): Html {
     <h3>${section.title} <span class="mono small">${section.id}</span></h3>
     ${section.fields.map(
       (field) =>
-        html`<label>${field.label}${field.about === undefined ? NOTHING : html` <span class="small muted">${field.about}</span>`}${input(field, values[field.key])}</label>`,
+        html`<label>${field.label}${field.about === undefined ? NOTHING : html` <span class="small muted">${field.about}</span>`}${input(field, values[field.key])}${
+          // The page is the server's own: what is true while a server runs is true wherever this is read (§6.23).
+          field.whileRunning === undefined ? NOTHING : html` <span class="small caution">${field.whileRunning}</span>`
+        }</label>`,
     )}
     <div class="buttons"><button type="submit" class="primary">Save</button></div>
   </form>`;
