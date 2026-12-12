@@ -1511,7 +1511,7 @@ Every command prints **exactly one line** on stdout: a JSON object, ending with 
 | `run reject {id}` | `--note "{text}"` | `{ ok: true, run }` |
 | `run retry {id}` | none | `{ ok: true, run }` |
 | `settings` | none | `{ ok: true, settings, sections }` |
-| `settings set {section} '{json}'` | the fields as JSON | `{ ok: true, settings }` |
+| `settings set {section} '{json}'` | the fields as JSON | `{ ok: true, settings }`; with `note` when a server of the company answers and a field the JSON names has `whileRunning` (§6.23) |
 | `usage` | `--days {n}`, `--role {r}`, `--worker {w}`, `--job {id}` | `{ ok: true, usage }`: of one job alone when `--job` is given |
 | `events` | `--before {id}`, `--limit {n}` | `{ ok: true, events }` |
 
@@ -1786,6 +1786,8 @@ The field of a section that is missing from the ledger has its default. The sect
 
 **The section `transport`** is checked against the transports that are registered: `transportSettings(isRegistered)` is made with the ids of the registry, `bridge` first. Its `validate` refuses an id that `isRegistered` does not know, and it runs at a write alone (D82): a `settings set transport`, or a change from the page, with such an id is refused and nothing is written. A value that is not registered any more (a transport removed from the file after it was written) is given by `readSettings` as it is: it is not an error of `settings`, and health says so (`transport.unknown`, §6.20), so that the page opens to let the operator change it.
 
+**What is true while a server runs.** A server reads some settings when it starts and goes on with what it read; a change made while it runs reaches the next start alone. A field says so with `whileRunning`, a sentence: the transport's `id` is the one field of the kernel that has it, `The transport in force changes at the next start of the server: the one it started with goes on until then.` The page is the server's own, so the settings card shows the sentence beside the field whenever it is read (§6.15). `settings set` asks the launcher's probe (§6.21) when the JSON names a field that has one, and only then: while the server of this company answers, its line has `note`, the sentences of the fields named, a space between two; with no server to ask, no server answering, another program's or another company's server on the port, or a probe that fails, the line is `{ ok: true, settings }` as it is for every section — the setting is written before the probe is asked, and a probe that fails is no fault of the command. A module's field may have one too: the registry refuses a `whileRunning` that is not a text.
+
 ### 6.24 The events
 
 An event is one line of the log: `events` (§6.1), read by the command line, the page and the state document. Every change writes one, in the same transaction. `data` is JSON or null.
@@ -1955,6 +1957,12 @@ export interface FieldDef {
   /** Of string: the only values allowed. */
   options?: string[];
   about?: string;
+  /**
+   * What is true of the field while a server of the company runs, because a server reads the field
+   * when it starts and goes on with what it read (§6.23). The page is the server's own, so it shows
+   * the sentence beside the field; `settings set` gives it as `note` when a server answers.
+   */
+  whileRunning?: string;
   default: boolean | number | string | string[] | number[];
 }
 
@@ -3783,7 +3791,7 @@ export function runCli(argv: string[], deps: CliDeps | null, io?: CliIo): Promis
 
 The doctor's config files: `pipeline.json` and `transports.json` are read through `loadPipelines` and `loadTransports` of their areas, and `company.json` and `roles.json` by foundation and roles; each is given to `assessHealth` as a `ConfigReader`. `doctor` and `status` take the rest of what they give `assessHealth` from `deps`, where there is one. From `deps.extensions(root)`, awaited, when `deps.extensions` is there: the ids registered (`transportIds`), the roles that have a validator (`validatedRoles`) and the health checks of the modules; without it the ids are `["bridge"]`, the roles none and the checks none. The id of the transport in force is `transport.id` of the settings, or null when the settings cannot be read, and `staleMs` is `DEFAULT_STALE_MS`; `alive` is left out, so that a pid is asked of the machine. `doctor` and `status` have the port and the answer from `deps.launcher.probe(root)`, which is `launcherProbe` (§7.13) and asks the port of §6.21. A `port` of null means there was none to ask: `doctor` then makes no finding of the server, and `status` says `running: false` with `address` null. With nothing wired (`deps.launcher` is not there) both do the same.
 
-**`settings` and `settings set`.** The sections are the kernel's three, in the order of §6.23: `transport`, from `transportSettings(isRegistered)`, `queue`, `QUEUE_SETTINGS`, and `worker`, `WORKER_SETTINGS`; then those of the company's modules, the `settingsSections` of what `deps.extensions(root)` gives when there is one. `isRegistered` is true for an id of the `transportIds` of the same, and for `bridge` alone when `deps.extensions` is not there. So a transport of `transports.json` is accepted by `settings set transport` in a company without a module as in one with (§7.13). `settings` reads with `readSettings`, and `settings set` changes through `changeSettings` (§6.23); a name that is no section is refused with `no settings section "{section}": the sections are {list}`.
+**`settings` and `settings set`.** The sections are the kernel's three, in the order of §6.23: `transport`, from `transportSettings(isRegistered)`, `queue`, `QUEUE_SETTINGS`, and `worker`, `WORKER_SETTINGS`; then those of the company's modules, the `settingsSections` of what `deps.extensions(root)` gives when there is one. `isRegistered` is true for an id of the `transportIds` of the same, and for `bridge` alone when `deps.extensions` is not there. So a transport of `transports.json` is accepted by `settings set transport` in a company without a module as in one with (§7.13). `settings` reads with `readSettings`, and `settings set` changes through `changeSettings` (§6.23); a name that is no section is refused with `no settings section "{section}": the sections are {list}`. When the JSON names a field that has `whileRunning`, `settings set` asks through `serverAnswers(scope)` — the launcher's probe of `deps`, the same that `status` and `doctor` read — whether the server of this company answers, and says the sentence as `note` when it does (§6.23).
 
 #### What cli calls
 
@@ -3920,7 +3928,7 @@ export const KERNEL_MODULES: Module[];
 | `timers` | Timers (60) | Every timer: its spec in words, whether it is on, its next run, its last error; on and off, the form of its spec, Fire now | `timer` |
 | `usage` | Usage (70) | The sums of §7.9 for the last seven days, by role and by worker | none |
 | `events` | Events (80) | The newest 200 events; a job's and a run's events on their drawer cards | `event` |
-| `settings` | Settings (90) | A form for every section of the card's context (`settingsSections`: the kernel's and the modules', §6.23), with what each field is about; a field of a list is one text, its items joined with `, ` | none |
+| `settings` | Settings (90) | A form for every section of the card's context (`settingsSections`: the kernel's and the modules', §6.23), with what each field is about and, beside a field that has `whileRunning`, what is true while a server runs; a field of a list is one text, its items joined with `, ` | none |
 
 The slice `usage` of the module `usage` is a `UsageSummary` of the last seven days.
 

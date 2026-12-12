@@ -105,7 +105,7 @@ A transport is the way a job reaches a worker. `bridge` is built in and not writ
 | `cwd` | the root | Where the program is started |
 | `env` | `{}` | Added to the environment of the program. Never a secret: the file is committed |
 
-Which transport is in force is a setting of the ledger, `transport.id`, default `bridge` — one for the whole company. It is read when the server starts, so set it before `foreman start`: `foreman settings set transport '{"id":"fake-cli"}'` (the example's transport, whose program is the fake worker).
+Which transport is in force is a setting of the ledger, `transport.id`, default `bridge` — one for the whole company. It is read when the server starts, so set it before `foreman start`: `foreman settings set transport '{"id":"fake-cli"}'` (the example's transport, whose program is the fake worker). Changed while the console runs, it waits for the next start: a server goes on with the transport it started with. Nothing hides that — the page says it beside the field, and while a server answers, `foreman settings set transport …` ends its line with `"note":"The transport in force changes at the next start of the server: the one it started with goes on until then."` Stop and start again for the new one.
 
 ## `instructions.md` and the charters
 
