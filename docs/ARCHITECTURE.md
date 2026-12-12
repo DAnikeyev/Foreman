@@ -785,6 +785,8 @@ An unknown id: `no timer {id}: the timers are {list or "none"}` (404).
 - **The routine** is the timer `routine`, titled `Routine`, with the default spec `{ "kind": "daily", "time": "09:00" }`. It starts disabled like every timer: it runs by itself only when the operator turns it on. Its action: when a run of its pipeline is `queued` or `running`, `{ skipped: "run {id} is {status}" }`; else `startRun` (origin `timer`) and `{ note: "run {id} queued" }`. Its pipeline is `routine.pipeline` of the company file, else the first of `pipeline.json`.
 - **A role's schedule** is the timer `role:{roleId}`, titled `{role name}: schedule`, with the role's `scheduleDefault` as its spec. Its action: the role has no `defaultTask`, `{ skipped: "the {roleId} role has no default task" }`; a task of the role is `queued`, `leased` or `parked`, `{ skipped: "a task of the {roleId} role waits already or is with a worker" }` (a moment is skipped, never two tasks of one default); else a task with the default lines, origin `timer`, and `{ note: "task {job id} queued" }`.
 
+**What else may start work.** Today a timer, a hand and the work itself start it (§6.2.2). A message, a change under the root, a rule on an event of the log, and a condition on a timer are designed in `docs/TRIGGERS.md`, each ending in the actions above through one function; nothing of it is built.
+
 ### 6.5 The company folder and its config files
 
 #### 6.5.1 The layout
@@ -4344,6 +4346,7 @@ This area has no declarations and no exports.
 | `docs/ARCHITECTURE.md` | This document: the architecture of the code that is here |
 | `docs/COMPARISON.md` | Foreman beside its neighbours on the same questions, every row with the page it was read from |
 | `docs/FAN-OUT.md` | What a fan-out costs, the rule to decide it by, and the design of the reading task on the queue: a design, of which nothing is built |
+| `docs/TRIGGERS.md` | What may start work beyond a timer, a hand and the work itself — a message, a change under the root, a rule on the event log, a condition on a timer —, all through one door: a design, of which nothing is built |
 
 **The quick start** in `README.md` is what a newcomer runs alone in five minutes, each step one command, and each command was run before it was written there: install from a clone (`npm install`, `npm run build`, and the command on the path with `npm link`, or `node dist/cli/main.js`), a copy of `examples/research-desk`, `foreman doctor`, the example's fake transport in force before the server starts, `foreman start`, `foreman run start` with the run waiting at the gate, `foreman run continue`, `foreman stop`. It says in one line what the process never does (§1.1), and it names the example folder.
 
