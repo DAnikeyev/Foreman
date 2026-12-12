@@ -43,16 +43,17 @@ How to read it:
 
 ### Foreman, on the same six rows
 
-Stated here so that the comparison is fair: the rows above are what Foreman is on `main`.
+Stated here so that the comparison is fair: the rows above are what Foreman is on `main`. Its
+sources are its own architecture document and its licence file.
 
 | Question | Foreman |
 |---|---|
 | Who calls the model | Nobody. The process queues a whole prompt and checks the file a worker writes back. Any coding agent is the worker: one that comes to the queue (the `bridge` transport), or one that Foreman starts through a command line of `transports.json`. ([architecture, §1.1](ARCHITECTURE.md)) |
-| One unit of work | One row of one queue: a `tick` bound to a stage of a run, a `task` of a role, or the operator's to-do. A tick and a task have a lease, a backoff and a limited number of attempts; a to-do is never leased. (§6.2, §6.11) |
-| What persists | One SQLite file with every change as an event. A run that was going on when the server stopped is taken up where it stood at the next start. (§6.3) |
-| How a person approves | A stage of kind `operator` stops a run until the operator continues or rejects it, and it opens a to-do. Every report line that begins `Needs the operator:` opens a to-do too. (§6.3, §6.7) |
-| Token use | One row per attempt: the characters of the prompt, the wall time, and how the attempt ended. The model's tokens are not known to the process. (§6.11) |
-| Licence | MIT. |
+| One unit of work | One row of one queue: a `tick` bound to a stage of a run, a `task` of a role, or the operator's to-do. A tick and a task have a lease, a backoff and a limited number of attempts; a to-do is never leased. ([§6.2, §6.11](ARCHITECTURE.md)) |
+| What persists | One SQLite file with every change as an event. A run that was going on when the server stopped is taken up where it stood at the next start. ([§6.3](ARCHITECTURE.md)) |
+| How a person approves | A stage of kind `operator` stops a run until the operator continues or rejects it, and it opens a to-do. Every report line that begins `Needs the operator:` opens a to-do too. ([§6.3, §6.7](ARCHITECTURE.md)) |
+| Token use | One row per attempt: the characters of the prompt, the wall time, and how the attempt ended. The model's tokens are not known to the process. ([§6.11](ARCHITECTURE.md)) |
+| Licence | MIT. ([LICENSE](../LICENSE)) |
 
 ### MetaGPT
 
@@ -108,7 +109,7 @@ A board on which each card is one run of a coding agent, in a workspace with a b
 a development server. Ten agents and more can be swapped between. **The company behind it closed.**
 On 2026-04-10 it wrote that most users were on the free tier and that it found no business model it
 wanted; the project goes on, open source and kept by its community, and the hosted services went
-thirty days later. Release v0.1.48 on 2026-12-05.
+thirty days later. Release v0.1.48 on 2026-12-05 — its tag carries a build number after that.
 
 | Question | What the sources say |
 |---|---|
@@ -187,8 +188,12 @@ tick and task, and a process that holds no key.
 2. **An approval that waits for a terminal.** MetaGPT's human role pauses the run for a line typed
    into the same terminal. A process that must stay open for a person is a process that cannot be
    left alone.
-3. **A server to run beside your own.** Temporal needs its own server and one of three databases.
-   One process and one file that can be copied is worth more to one person on one machine.
+3. **A server to run beside your own.** A Temporal service that is deployed needs its own server and
+   one of three databases ([deployment](https://docs.temporal.io/self-hosted-guide/deployment)). Its
+   development server is one process with nothing to install, and keeps its state in memory by
+   default ([development server](https://docs.temporal.io/develop/run-a-development-server)): good
+   to try with, and not what anything runs on. One process and one file that can be copied is what
+   Foreman is when it is tried and when it is deployed.
 4. **A memory that is a store of its own, with no bound decided.** CrewAI's memory is a database
    beside the run, LanceDB by default and a backend for production. The previous report is a memory
    with a bound: what the role wrote, and no more.
