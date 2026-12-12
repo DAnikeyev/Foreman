@@ -72,9 +72,37 @@ interface HealthOf {
   app: Record<string, unknown> | null;
 }
 
+interface Probe {
+  /** The port that was asked, or null when there was none to ask. */
+  port: number | null;
+  /** The JSON that answered `/api/health`, or null when nothing did. */
+  answer: unknown;
+}
+
+/**
+ * The launcher's probe of the port (§6.21): what `status`, `doctor` and a command that changes a
+ * setting read. A command never asks a port on its own: the launcher asks that of the company file,
+ * or that of `server.json` when the file says 0, or no port when there is none to ask.
+ */
+async function probeOf(scope: Scope): Promise<Probe> {
+  const { root, deps } = scope;
+  return deps?.launcher === undefined ? { port: null, answer: null } : deps.launcher.probe(root);
+}
+
+/** Whether the server of this company answers the probe: nothing answers, or another program or another company's server answers, says no. */
+function answers(ctx: Ctx, probe: Probe): boolean {
+  // A port of null means there was none to ask: no finding of the server is made then.
+  return typeof probe.port === "number" && probe.answer != null && serverFinding(ctx, probe.port, probe.answer) === null;
+}
+
+/** Whether the server of this company answers now (§6.21): what a command that changes a setting needs to know, for what a server outlives. */
+export async function serverAnswers(scope: Scope): Promise<boolean> {
+  return answers(scope.ctx, await probeOf(scope));
+}
+
 /** Health as a command reads it: the ledger, the config files, the checks of the modules and the one probe of the port. */
 async function healthOf(scope: Scope): Promise<HealthOf> {
-  const { ctx, root, deps } = scope;
+  const { ctx } = scope;
   const extensions = await scope.extensions();
   const registered = extensions?.transportIds() ?? [BRIDGE];
 
@@ -104,10 +132,10 @@ async function healthOf(scope: Scope): Promise<HealthOf> {
   };
   const health = assessHealth(ctx, input, extensions?.healthChecks());
 
-  const probe = deps?.launcher === undefined ? { port: null, answer: null } : await deps.launcher.probe(root);
+  const probe = await probeOf(scope);
   // A port of null means there was none to ask: no finding of the server is made then.
   const server = typeof probe.port === "number" ? serverFinding(ctx, probe.port, probe.answer) : null;
-  const running = typeof probe.port === "number" && probe.answer != null && server === null;
+  const running = answers(ctx, probe);
   const app = running && isRecord(probe.answer) && isRecord(probe.answer.app) ? probe.answer.app : null;
   const status = server?.severity === "problem" ? "problem" : server?.severity === "warning" && health.status === "ok" ? "warning" : health.status;
   return { findings: withServer(health.findings, server), status, running, port: typeof probe.port === "number" ? probe.port : null, app };

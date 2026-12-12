@@ -133,12 +133,26 @@ test("21. the settings card has a form for every section of its context, a secti
     for (const fieldDef of section.fields) {
       const control = field(form, fieldDef.key);
       assert.ok(control !== undefined, `${section.id}.${fieldDef.key} has a control`);
-      // What each field is about is said beside it (§6.23).
+      // What each field is about is said beside it (§6.23), and what is true while a server runs too: the page is the server's own.
       if (fieldDef.about !== undefined) assert.ok(text(form.inner).includes(fieldDef.about));
+      if (fieldDef.whileRunning !== undefined) assert.ok(text(form.inner).includes(fieldDef.whileRunning), `${section.id}.${fieldDef.key} says what is true while a server runs`);
       assert.deepEqual(shape(control, fieldDef), shapeOf(fieldDef, values[section.id][fieldDef.key]), `${section.id}.${fieldDef.key} shows the value in force`);
     }
     assert.deepEqual(says(form.inner, "button"), ["Save"]);
     assert.equal(form.attrs["data-toast"], `${section.title} saved`);
+  }
+  // The transport is read when the server starts: the page, which is the server's own, says beside the field that a change waits for the next start (§6.23).
+  const transport = card.forms.find((one) => one.attrs["data-post"] === "/api/settings/transport");
+  assert.ok(transport !== undefined);
+  assert.deepEqual(
+    elements(transport.inner, "span")
+      .filter((one) => one.attrs.class === "small caution")
+      .map((one) => text(one.inner)),
+    ["The transport in force changes at the next start of the server: the one it started with goes on until then."],
+  );
+  // No other field of the kernel says such a thing.
+  for (const form of card.forms) {
+    if (form !== transport) assert.deepEqual(elements(form.inner, "span").filter((one) => one.attrs.class === "small caution"), []);
   }
   // A list is one text, its items joined with a comma and a blank (D73): the kernel's backoff and the module's two lists.
   const desk = card.forms.at(-1);

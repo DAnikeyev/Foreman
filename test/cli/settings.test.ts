@@ -103,3 +103,52 @@ test("26. with a fake extensions that names a headless transport of the transpor
   assert.equal(codesOf(doctor.line).includes("transport.unknown"), false, `no finding of an unknown transport: ${doctor.raw}`);
   assert.equal(codesOf(doctor.line).includes("config.invalid"), false, "the transports.json of the company reads well through the doctor");
 });
+
+test("27. while a server of the company answers, settings set says of a field a server reads at its start that the change waits for the next start; with no server, nothing is said", async (t) => {
+  // A module's section with one field a server reads when it starts and one it reads as it works (§6.23).
+  const LAMP: SettingsSection = {
+    id: "lamp",
+    title: "Lamp",
+    fields: [
+      { key: "watt", label: "Watt", type: "integer", min: 1, max: 100, default: 40 },
+      { key: "bulb", label: "Bulb", type: "string", default: "warm", whileRunning: "The bulb is read when the server starts." },
+    ],
+  };
+  const extensions = () => noModule({ transportIds: () => ["bridge", TRANSPORT], settingsSections: () => [LAMP] });
+  const r = rig(t, { world: { transports: TRANSPORTS } });
+  const app = { pid: 4500, startedAt: "2026-01-15T09:00:00.000Z", uptimeSeconds: 12, root: r.root, version: "0.0.0" };
+  // The port of the company is 0, and `server.json` is not there: there is no port to ask, so nothing is said.
+  r.wire({ extensions, probe: () => ({ port: null, answer: null }) });
+  const quiet = await r.run("settings", "set", "transport", `{"id":"${TRANSPORT}"}`);
+  assert.equal(quiet.code, 0, quiet.raw);
+  assert.deepEqual(Object.keys(quiet.line), ["ok", "settings"], "no server, no note");
+
+  // This company's server answers: the setting is written, and the line says what the server goes on with.
+  r.wire({ extensions, probe: () => ({ port: 4500, answer: { ok: true, app } }) });
+  const set = await r.run("settings", "set", "transport", '{"id":"bridge"}');
+  assert.equal(set.code, 0, set.raw);
+  assert.equal((set.line.settings as Settings).transport.id, "bridge", "the setting is the new one");
+  assert.equal(set.line.note, "The transport in force changes at the next start of the server: the one it started with goes on until then.");
+  // The sentence is the field's own, the one the page shows beside the field.
+  assert.equal(set.line.note, transportSettings(() => true).fields[0].whileRunning);
+  // Of a module's section: said for the field the patch names, and for that one alone.
+  assert.equal((await r.run("settings", "set", "lamp", '{"bulb":"cold"}')).line.note, "The bulb is read when the server starts.");
+  assert.deepEqual(Object.keys((await r.run("settings", "set", "lamp", '{"watt":60}')).line), ["ok", "settings"]);
+  // A section a server reads as it works says nothing.
+  assert.deepEqual(Object.keys((await r.run("settings", "set", "queue", '{"attempts":4}')).line), ["ok", "settings"]);
+
+  // Another company's server, or another program, on the port: it is no server of this company, and nothing is said.
+  r.wire({ extensions, probe: () => ({ port: 4500, answer: { ok: true, app: { ...app, root: `${r.root}-beside` } } }) });
+  assert.deepEqual(Object.keys((await r.run("settings", "set", "transport", `{"id":"${TRANSPORT}"}`)).line), ["ok", "settings"]);
+  r.wire({ extensions, probe: () => ({ port: 4500, answer: { ok: true } }) });
+  assert.deepEqual(Object.keys((await r.run("settings", "set", "lamp", '{"bulb":"warm"}')).line), ["ok", "settings"]);
+  // A probe that fails is no fault of the command: the setting is written, and the line goes out without the note.
+  r.wire({
+    extensions,
+    probe: () => {
+      throw new Error("the ledger is locked");
+    },
+  });
+  const blind = await r.run("settings", "set", "transport", `{"id":"${TRANSPORT}"}`);
+  assert.deepEqual([blind.code, Object.keys(blind.line), (blind.line.settings as Settings).transport.id], [0, ["ok", "settings"], TRANSPORT]);
+});

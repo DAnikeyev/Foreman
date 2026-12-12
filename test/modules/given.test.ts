@@ -133,6 +133,7 @@ test("a settings section is read as foundation reads a field (§7.1): a default 
   give([section([field({ minItems: "2" })])], /the field "rate"\): minItems must be a number \(got "2"\)/);
   give([section([field({ maxItems: Number.NaN })])], /the field "rate"\): maxItems must be a number \(got NaN\)/);
   give([section([field({ options: "a" })])], /the field "rate"\): options must be an array of texts \(got "a"\)/);
+  give([section([field({ whileRunning: true })])], /the field "rate"\): whileRunning must be a text, or left out \(got true\)/);
   give([section(["a field"])], /^the module "desk": the settings section "desk": fields\[0\] must be an object with a key, a label, a type and a default \(got "a field"\)$/);
   assert.deepEqual(snapshot(registry, handed), fresh());
 

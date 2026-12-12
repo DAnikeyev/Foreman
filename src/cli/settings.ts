@@ -8,6 +8,7 @@ import { QUEUE_SETTINGS } from "../jobs/index.ts";
 import { transportSettings, WORKER_SETTINGS } from "../transports/index.ts";
 import { noMore, word } from "./args.ts";
 import type { Handler, Scope } from "./run.ts";
+import { serverAnswers } from "./status.ts";
 
 /** The transport that is built in: the one registered when nothing is wired. */
 const BRIDGE = "bridge";
@@ -44,6 +45,21 @@ export const settingsCommands: Readonly<Record<string, Handler>> = {
       throw new Refusal(400, `the fields are not JSON (${said}): give them as a JSON object, for example '${EXAMPLE}'. ${args.usage}`);
     }
     // The cast says what the caller is asked for: foundation refuses what is not an object of the section's fields.
-    return { ok: true, settings: changeSettings(scope.ctx, await sections(scope), section, patch as Record<string, unknown>) };
+    const all = await sections(scope);
+    const settings = changeSettings(scope.ctx, all, section, patch as Record<string, unknown>);
+    // What a server that runs goes on with, said when one answers: it read the setting when it started (§6.23).
+    const fields = all.find((one) => one.id === section)?.fields ?? [];
+    const said = fields.filter((field) => Object.hasOwn(patch as object, field.key) && field.whileRunning !== undefined).map((field) => field.whileRunning as string);
+    const note = async (): Promise<string | undefined> => {
+      if (said.length === 0) return undefined;
+      try {
+        return (await serverAnswers(scope)) ? [...new Set(said)].join(" ") : undefined;
+      } catch {
+        // The setting is written by now, so a probe that fails is no fault of the command: the line goes out without the note.
+        return undefined;
+      }
+    };
+    const found = await note();
+    return found === undefined ? { ok: true, settings } : { ok: true, settings, note: found };
   },
 };

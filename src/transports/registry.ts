@@ -24,6 +24,8 @@ export function transportSettings(isRegistered: (id: string) => boolean): Settin
         type: "string",
         default: "bridge",
         about: "How jobs reach a worker: bridge, where the workers come to the queue by themselves; or a headless transport of company/config/transports.json, whose worker program Foreman starts for each job. One for the whole company.",
+        // Read once, when the server starts (§7.13): a server that runs goes on with the transport it started with.
+        whileRunning: "The transport in force changes at the next start of the server: the one it started with goes on until then.",
       },
     ],
     // Runs at a write alone (D82). An id that is not registered any more, because its transport left the file, is read as it is and said by health: the page must stay open to change it.
