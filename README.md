@@ -97,6 +97,7 @@ To watch work happen again: turn a role's schedule on (`foreman timer on role:re
 - [`docs/COMPARISON.md`](docs/COMPARISON.md) — Foreman beside six neighbours (MetaGPT, CrewAI, OpenAI's Symphony, Vibe Kanban, Temporal, LangGraph) on the same six questions, every row linked to its source, and what to adopt and to avoid.
 - [`docs/FAN-OUT.md`](docs/FAN-OUT.md) — when one job's work costs less handed to several jobs than done in one session: the cost model, the rule to decide, and the design of the reading task on the queue. A design; no part of it is built.
 - [`docs/TRIGGERS.md`](docs/TRIGGERS.md) — what may start work beyond a timer, a hand and the work itself: a message, a change under the root, a rule on the event log, and a condition on a timer, all through one door. A design; no part of it is built.
+- [`docs/FALLBACK.md`](docs/FALLBACK.md) — what happens when something goes wrong: three classes of a failure and what each costs an attempt, a transport that is broken or spent, a worktree a job, and the ledger checked and brought back. A design; no part of it is built.
 - [`examples/research-desk/README.md`](examples/research-desk/README.md) — the example company, file by file and field by field: what it does and why each value is what it is.
 
 ## Development
