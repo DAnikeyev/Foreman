@@ -1691,7 +1691,7 @@ Then the findings of the modules' health checks, in the order of their registrat
 
 **The sweep.** The server sweeps every 30 s (`createHealthSweep`, §7.8). A sweep first ends the leases that ran out (`queue.expire()`, §6.2.7), so a lease never runs out unnoticed while the server runs. Then comes the to-do for the worker that did not: when the oldest ready job has waited `worker.idleMinutes` or more and no worker visited since it became ready, it opens one to-do, once for that job: title `No worker has come for {job} ({title}) for {m} min`, note `Start a worker: {workerCommand}`, origin `health`, `parentId` the job, `onceKey` `nobody-came:{job}` (§6.2.11).
 
-**Doctor** is `assessHealth` on the ledger (no server needed: `following` is empty) plus one probe of `http://127.0.0.1:{port}/api/health`, turned into a finding by `serverFinding`: nothing answers, `server.absent`; this company's server answers, nothing; anything else, `server.foreign`, with `{what}` one of `Foreman of another company ({other root})` or `another program`. The port is the one a launcher command asks (§6.21); when there is none, `doctor` probes nothing and makes neither `server.absent` nor `server.foreign`.
+**Doctor** is `assessHealth` on the ledger (no server needed: `following` is empty) plus one probe of `http://127.0.0.1:{port}/api/health`, turned into a finding by `serverFinding`: nothing answers, `server.absent`; this company's server answers, nothing; anything else, `server.foreign`, with `{what}` one of `Foreman of another company ({other root})` or `another program`. The answer is this company's only by the rule of §6.21: an `app.root` that is not absolute is `another program`, and one that names the folder by a link is this company's. The port is the one a launcher command asks (§6.21); when there is none, `doctor` probes nothing and makes neither `server.absent` nor `server.foreign`.
 
 ### 6.21 The launcher
 
@@ -1711,12 +1711,14 @@ The launcher is `start`, `stop`, and what `status` and `doctor` know about the s
 
 **`address`** is the URL of the page, wherever a line has it (`serve`, `start`, `status`): `http://127.0.0.1:{port}`. `port` is its number. `log` is the path of `foreman.log` relative to the root.
 
+**Whose server answered.** Every ask of the launcher, and the probe of `doctor`, judges an answer by the `app.root` it carries (§6.19). It is this company's only when that root is absolute and names the company's folder as the disk names both (`sameRoot`, §7.1): a link to the folder, or a short name of it on Windows, is the folder too. A root that is not absolute is another program's answer, whatever it would name from the folder the command runs in. An absolute root that is another folder — there or nowhere — is another company's, and is named in the message as it was said.
+
 **`start [--quiet]`.**
 
 1. It asks `GET http://127.0.0.1:{port}/api/health`, with 1.5 s.
-   - This company's server answers (`app.root` is this root): `{ ok: true, alreadyRunning: true, address, pid, opened }`.
+   - This company's server answers (by the rule above: `app.root` names this root as the disk names it): `{ ok: true, alreadyRunning: true, address, pid, opened }`.
    - Another company's server answers: `port {n} is held by Foreman of another company ({other root}): change server.port in company/config/company.json`.
-   - Another program answers: `port {n} is taken by another program: change server.port in company/config/company.json`.
+   - Another program answers, or the answer names a root that is not absolute: `port {n} is taken by another program: change server.port in company/config/company.json`.
 2. Nothing answers. It starts the server: `{node} {the command line's own entry} serve --root {root}`, detached, with `windowsHide: true`, stdin closed, stdout and stderr on `foreman.log`. It writes the start line to the log and lets the child go: the server outlives the command and the window that ran it.
 3. Every 500 ms, for 20 s, it asks `/api/health` on the port of the rule above. With `server.port` 0 that is the `port` of `server.json`, as soon as the child has written it; until then there is nothing to ask. This company's server answers: `{ ok: true, address, pid, opened, log }`. None does in 20 s: `{ ok: false, command: "start", error: "the server did not answer on {address} in 20 s", log, tail }`, with the last 4 lines of the log in `tail`; when there was never a port to ask, the error says `the server did not answer in 20 s`. The child is not waited for in any other way: when it ends at once, because its port is taken by a program that answers nothing or because the ledger cannot be opened, nothing is left running (§7.13), and the line comes after the 20 s, with the server's error line in `tail`.
 
@@ -1878,7 +1880,7 @@ Every part has the same pieces: the files of the area, the declarations (the `ty
 | `src/core/settings.ts` | `readSettings`, `changeSettings` |
 | `src/core/ids.ts` | `nextId` |
 | `src/core/clock.ts` | `iso`, `now`, `systemClock` |
-| `src/core/paths.ts` | `companyPaths`, `isPlainRelative`, `inside`, `toRelative`, `samePath` |
+| `src/core/paths.ts` | `companyPaths`, `isPlainRelative`, `inside`, `toRelative`, `samePath`, `sameRoot` |
 | `src/core/config.ts` | `readJsonFile`, `isRecord`, `fillCommand`, `NAME`, `VERSION` |
 | `src/core/company.ts` | `loadCompany`: company.json over the defaults of §6.5.3, and its refusals |
 | `src/core/fields.ts` | The rule of one field of a settings section, applied at a write and at a read |
@@ -2103,6 +2105,8 @@ export function inside(root: string, file: string): string;
 export function toRelative(root: string, file: string): string;
 /** Whether two paths name one file: the same text, or the same without case on win32 and darwin. */
 export function samePath(a: string, b: string): boolean;
+/** Whether a root that an answer from outside names is the root given (§6.19, §6.21): absolute, and the same folder as the disk names both. */
+export function sameRoot(said: string, root: string): boolean;
 
 /** The JSON of a file, of whatever shape it is; the loader of each file says what shape it needs. `{}` when the file is not there. Throws ConfigError when it is not JSON. `where` is the path as a message shows it. */
 export function readJsonFile(file: string, where: string): unknown;
@@ -4479,4 +4483,6 @@ The decisions the design takes, each with the alternative an operator may prefer
 **D92. Where does code look for what a job wrote outside its files, and what does it do with what it finds?** Decision: in the folders that hold the files the job names, and under them, kept as a snapshot of path, size and moment at the lease and compared at the report; a file changed there that neither the job nor a job beside it names refuses the report and leaves the attempt to the worker; `worker.checkWrites`, on by default, turns it off (§6.2.8). A file is known by its size and the moment it was last written, and not by its content: one that was rewritten is not put back by hand, and the refusal says to fail the attempt instead. The snapshot is a file of the state folder and not a table, so no ledger of version 1 is changed. Alternative: the whole root, where an edit of the operator's while any job is held refuses that worker's report; or a column of `job_attempts`, which is a migration for a look that nothing else reads; or a finding of health instead of a refusal, which lets the report through and says nothing to the worker who wrote the file; or a hash of every file at the lease, which reads all it looks at and makes a file put back as it was no change.
 
 **D93. How is a worker brought to a job that waits, when nobody comes for it?** Decision: by `commands.wake` in `company.json` (§6.5.3), a command line as `transports.json` writes one, which **Wake a worker** on the drawer of a `queued` job and `POST /api/jobs/{id}/wake` (§6.16) run once for the job — started as a headless transport starts its child, and let go as the launcher lets the server go (§7.13) — leasing nothing and writing `job.woken`. Which program opens a session is the company's to say, as which program does a job is; the kernel starts none of its own. Alternative: a scheduler in the kernel that counts the jobs waiting and starts sessions by a policy, which is a second transport and a policy nobody can read in a file; `actions.wake()` alone, which makes the engine look and starts nothing where no session runs — the whole case of the bridge; or a sixth of the five command strings, which is one text a prompt shows and needs a shell to be split in two. What the log cannot take once the command was started is said on the console and never thrown: the session is opening, and an answer of failure would have another opened. A program the machine will not start is a setting of the company that is wrong where the fault is the command's, and the wake's own failure where it is the machine's.
+
+**D94. What makes a health answer this company's server?** Decision: its `app.root` must be absolute and must name the company's folder as the disk names both (`sameRoot`, §7.1), so that a link to the folder is the folder and a relative path is no root at all (§6.21). Alternative: the two resolved and compared as text, which took a relative root — whatever it named from the folder the command ran in — for this company's, and did not know a link to the folder for it. An answer is anybody's who holds the port (D35), and this is the one thing about it that is looked at.
 

@@ -141,6 +141,20 @@ export function samePath(a: string, b: string): boolean {
   return CASE_BLIND ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
+/**
+ * Whether a root that an answer from outside names is the root given (§6.19, §6.21): absolute, and
+ * the same folder as the disk names both. Nobody checked the answer, so a path that is not absolute
+ * is not a root whatever it would name from here, and one that is nowhere is nobody's.
+ */
+export function sameRoot(said: string, root: string): boolean {
+  if (!isAbsolute(said)) return false;
+  try {
+    return samePath(realPath(said), realPath(root));
+  } catch {
+    return false;
+  }
+}
+
 export function companyPaths(root: string, company: CompanyConfig): CompanyPaths {
   // Every file is resolved on its own: a ledger or a charter that is a link out of the folder is refused here.
   const at = (path: string): string => inside(root, path);

@@ -1,9 +1,9 @@
 // The doctor's one probe of the port (§6.20, §6.21), turned into a finding. The probe itself is the
 // launcher's: health is given what answered and says what it means, so one reading serves a command
 // with a server and one without.
-import { resolve } from "node:path";
+import { isAbsolute } from "node:path";
 import type { Ctx } from "../core/index.ts";
-import { isRecord, samePath } from "../core/index.ts";
+import { isRecord, sameRoot } from "../core/index.ts";
 import { finding } from "./codes.ts";
 import type { Finding } from "./types.ts";
 
@@ -24,12 +24,18 @@ export function serverFinding(ctx: Ctx, port: number, answer: unknown): Finding 
     return finding("server.absent", `The server is not running on http://127.0.0.1:${port}.`, `${ctx.company.cli} start`);
   }
   const other = companyOf(answer);
-  // The same folder, as the disk names it: the server of this company.
-  if (other !== undefined && samePath(resolve(other), resolve(ctx.root))) return null;
-  const what = other === undefined ? "another program" : `Foreman of another company (${other.length > SHOWN_CHARS ? `${other.slice(0, SHOWN_CHARS)}…` : other})`;
+  // The same folder, as the disk names both. A root that is not absolute is not one: the answer is another program's, whatever it would name from here.
+  if (other !== undefined && isAbsolute(other)) {
+    if (sameRoot(other, ctx.root)) return null;
+    return finding(
+      "server.foreign",
+      `port ${port} is taken by Foreman of another company (${other.length > SHOWN_CHARS ? `${other.slice(0, SHOWN_CHARS)}…` : other}): change server.port in company/config/company.json`,
+      "Change server.port in company/config/company.json.",
+    );
+  }
   return finding(
     "server.foreign",
-    `port ${port} is taken by ${what}: change server.port in company/config/company.json`,
+    `port ${port} is taken by another program: change server.port in company/config/company.json`,
     "Change server.port in company/config/company.json.",
   );
 }

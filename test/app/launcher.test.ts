@@ -3,8 +3,8 @@
 // port it asks, and how long it waits, by a clock the test moves. `stop` and the probe are in
 // launcher-stop.test.ts; a real start, a hard stop and a restart are in restart.test.ts, with the real server.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeSync } from "node:fs";
-import { sep } from "node:path";
+import { existsSync, readFileSync, rmSync, symlinkSync, writeSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 import { iso } from "../../src/core/index.ts";
 import { rig } from "./helpers/rig.ts";
@@ -70,6 +70,32 @@ test("19. start when this company's server runs: alreadyRunning, nothing is spaw
   const detour = `${r.world.root}${sep}..${sep}${r.world.root.split(sep).pop()}`;
   l.answer(() => health(detour, PID));
   assert.equal((await l.start()).alreadyRunning, true);
+});
+
+test("19b. the root an answer names is matched as the disk names it: one that is not absolute is another program's, and a link to the company's folder is this company's (§6.21)", async (t) => {
+  const r = company(t);
+  const l = fakeLauncher(r);
+  const taken = { ok: false, command: "start", error: `port ${PORT} is taken by another program: change server.port in company/config/company.json` };
+  // The company's own name is a relative path, and from the folder that holds the company it is the company's folder exactly. A root is absolute:
+  // whatever a relative path would name from anywhere, an answer that gives one is not the answer of a server of Foreman, and nothing of it is believed.
+  const name = relative(dirname(r.world.root), r.world.root);
+  assert.equal(isAbsolute(name), false, "relative by its making, wherever the test's folders lie: a path relative to the working folder is absolute when the two are on other drives");
+  assert.equal(resolve(dirname(r.world.root), name), resolve(r.world.root), "the test's own check: from the folder that holds the company, the name is its folder");
+  for (const said of [name, ".", "..", "company"]) {
+    l.answer(() => health(said, PID));
+    assert.deepEqual([await l.start(), l.opened, l.spawned.length], [taken, [], 0], JSON.stringify(said));
+  }
+
+  // A link to the company's folder names it, as the disk names it.
+  const link = `${r.world.root}-link`;
+  symlinkSync(r.world.root, link, process.platform === "win32" ? "junction" : "dir");
+  t.after(() => rmSync(link, { recursive: true, force: true }));
+  assert.notEqual(link, r.world.root);
+  l.answer(() => health(link, PID));
+  assert.deepEqual([await l.start(), l.spawned.length], [{ ok: true, alreadyRunning: true, address: ADDRESS, pid: PID, opened: true }, 0]);
+  // And a link beside it is another company's, by its own name.
+  l.answer(() => health(`${link}-desk`, PID));
+  assert.equal((await l.start()).error, `port ${PORT} is held by Foreman of another company (${link}-desk): change server.port in company/config/company.json`);
 });
 
 test("20. start when another company's server answers: the error line that names the port, and nothing is opened", async (t) => {
