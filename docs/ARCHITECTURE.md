@@ -1716,7 +1716,7 @@ The launcher is `start`, `stop`, and what `status` and `doctor` know about the s
 **`start [--quiet]`.**
 
 1. It asks `GET http://127.0.0.1:{port}/api/health`, with 1.5 s.
-   - This company's server answers (`app.root` is this root): `{ ok: true, alreadyRunning: true, address, pid, opened }`.
+   - This company's server answers (by the rule above: `app.root` names this root as the disk names it): `{ ok: true, alreadyRunning: true, address, pid, opened }`.
    - Another company's server answers: `port {n} is held by Foreman of another company ({other root}): change server.port in company/config/company.json`.
    - Another program answers, or the answer names a root that is not absolute: `port {n} is taken by another program: change server.port in company/config/company.json`.
 2. Nothing answers. It starts the server: `{node} {the command line's own entry} serve --root {root}`, detached, with `windowsHide: true`, stdin closed, stdout and stderr on `foreman.log`. It writes the start line to the log and lets the child go: the server outlives the command and the window that ran it.
