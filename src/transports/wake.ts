@@ -21,8 +21,8 @@ const start: Waker = (file, args, options) => {
   const exited = new Promise<{ code: number | null }>((resolve, reject) => {
     settle = { resolve, reject };
   });
-  // A program that could not be started is said by the system an instant after the call. The listener stays: an error nobody listens to would end the process.
-  child.once("error", (error: Error) => settle.reject(error));
+  // A program that could not be started is said by the system an instant after the call. The listener is never taken away: an error nobody listens to would end the process.
+  child.on("error", (error: Error) => settle.reject(error));
   child.once("exit", (code: number | null) => settle.resolve({ code }));
   return { pid: child.pid ?? null, exited };
 };
