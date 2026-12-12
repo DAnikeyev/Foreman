@@ -302,7 +302,7 @@ test("the page is given what the company's modules added; and health is the serv
   assert.deepEqual(body<{ settings: Record<string, Record<string, unknown>> }>(await served.post("/api/settings/desk", { depth: 7 })).settings.desk, { depth: 7 });
   const state = body<Record<string, unknown>>(await served.get("/api/state"));
   assert.deepEqual((state.cards as { id: string }[]).map((one) => one.id), CARDS);
-  assert.deepEqual([state.desk, state.usage], [{ jobs: 0 }, { attempts: 0, promptChars: 0, wallMs: 0, byOutcome: { running: 0, done: 0, failed: 0, "lease-expired": 0, cancelled: 0 }, byRole: [], byWorker: [], byDay: [] }]);
+  assert.deepEqual([state.desk, state.usage], [{ jobs: 0 }, { attempts: 0, promptChars: 0, wallMs: 0, byOutcome: { running: 0, done: 0, failed: 0, "lease-expired": 0, cancelled: 0 }, reported: { attempts: 0, inputTokens: 0, outputTokens: 0, cachedTokens: null, reasoningTokens: null, costUsd: null }, byRole: [], byWorker: [], byDay: [], byModel: [] }]);
 
   // The engine follows the run, so its owner is not looked for; the role the module gave no validator is the one health names.
   const run = startRun(app.ctx, { origin: "operator" });

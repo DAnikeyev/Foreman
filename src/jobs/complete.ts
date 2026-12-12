@@ -10,10 +10,11 @@
 import { readFileSync, statSync } from "node:fs";
 import { fillCommand, inside, query, Refusal, samePath, toRelative } from "../core/index.ts";
 import type { Ctx } from "../core/index.ts";
-import { attemptStart, attemptTime, changeJob, cut, endAttempt, existing, jobById, momentOf, REASON_CHARS } from "./rows.ts";
+import { attemptStart, attemptTime, changeJob, cut, endAttempt, existing, jobById, keepReported, momentOf, REASON_CHARS } from "./rows.ts";
 import type { Core } from "./rows.ts";
 import { cancelLeased, doneEvent, endLeases, expireNow, release } from "./transitions.ts";
-import type { AcceptStep, Job, JobResult, Queue, TodoInput, ValidatorRegistry, WrittenText } from "./types.ts";
+import { reportedUsage } from "./reported.ts";
+import type { AcceptStep, Job, JobResult, Queue, ReportedUsage, TodoInput, ValidatorRegistry, WrittenText } from "./types.ts";
 import { changedOutside, readWatch, saidOf, skippedOf } from "./watch.ts";
 
 export interface AcceptanceOptions {
@@ -34,7 +35,7 @@ export function createAcceptance(core: Core, options: AcceptanceOptions): Pick<Q
   const takeWith = (): string => fillCommand(ctx.company.commands.next, { cli: ctx.company.cli }, "company/config/company.json: commands.next");
 
   /** The job a report is about: there, model work, and with the worker that reports (§6.2.13). In the caller's transaction. */
-  function reported(id: string): Job {
+  function jobReported(id: string): Job {
     const job = existing(ledger, id);
     if (job.kind === "todo") throw new Refusal(409, `${id} is a to-do: it is ended with "${ctx.company.cli} job done ${id}"`);
     if (job.status !== "leased") throw new Refusal(409, `${id} is ${job.status}, not leased: take it first with "${takeWith()}"`);
@@ -138,10 +139,12 @@ export function createAcceptance(core: Core, options: AcceptanceOptions): Pick<Q
     }
   }
 
-  async function complete(id: string, file: string): Promise<Job> {
+  async function complete(id: string, file: string, reported?: ReportedUsage): Promise<Job> {
+    // What the worker reports of its usage is looked at for its shape before anything else: a refusal leaves the lease to the worker, as every refusal here does.
+    const usage = reported === undefined ? undefined : reportedUsage(reported);
     // 1. What ran out is ended first: a report that arrives after its lease ran out is refused.
     expireNow(core);
-    const job = reported(id);
+    const job = jobReported(id);
     const accepted = acceptedPath(job, file);
     const { files, bytes } = await checkWritten(job, accepted);
     outside(job);
@@ -158,6 +161,8 @@ export function createAcceptance(core: Core, options: AcceptanceOptions): Pick<Q
         refusal = new Refusal(409, `${id} is ${held.status}: its lease ran out while the report was checked`);
         return;
       }
+      // The row of the attempt keeps what the worker reported, whether the job is accepted or ended by a cancellation that came while the report was checked: the harness counted the tokens either way (§6.11).
+      if (usage !== undefined) keepReported(ledger, held, usage);
       if (held.cancelRequested) {
         cancelLeased(core, held, moment.at, { endedAt: moment.at, wallMs: attemptTime(ledger, held, moment.at), error: null });
         refusal = new Refusal(409, `${id} was cancelled by the operator while it ran`);
@@ -184,7 +189,7 @@ export function createAcceptance(core: Core, options: AcceptanceOptions): Pick<Q
     let refusal: Refusal | undefined;
     core.commit(() => {
       const moment = momentOf(ctx);
-      const job = reported(id);
+      const job = jobReported(id);
       if (!job.cancelRequested) {
         release(core, job, said, moment, false);
         return;

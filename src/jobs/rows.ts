@@ -7,7 +7,7 @@
 // shows must be what the ledger holds.
 import type { Ctx, Ledger, Param, Row } from "../core/index.ts";
 import { execute, iso, query, queryOne, Refusal, tx } from "../core/index.ts";
-import type { Job, JobKind, JobOrigin, JobResult, JobStatus, QueueLimits } from "./types.ts";
+import type { Job, JobKind, JobOrigin, JobResult, JobStatus, QueueLimits, ReportedUsage } from "./types.ts";
 import { dropWatch } from "./watch.ts";
 
 /** A title is cut to this many characters (§6.2.13). */
@@ -331,6 +331,11 @@ export function startAttempt(ledger: Ledger, job: Job, worker: string, at: strin
 export function attemptTime(ledger: Ledger, job: Job, endedAt: string): number | null {
   const startedAt = attemptStart(ledger, job);
   return startedAt === undefined ? null : Date.parse(endedAt) - Date.parse(startedAt);
+}
+
+/** Puts on the row of the attempt that runs what its worker reports of its usage (§6.11). In the caller's transaction, before the attempt ends. */
+export function keepReported(ledger: Ledger, job: Job, reported: ReportedUsage): void {
+  execute(ledger, "UPDATE job_attempts SET reported = ? WHERE jobId = ? AND outcome = 'running'", [JSON.stringify(reported), job.id]);
 }
 
 /** Ends the attempt that runs (§6.11): when, how long, and how it ended. In the caller's transaction. */

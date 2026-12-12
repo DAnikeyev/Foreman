@@ -207,7 +207,7 @@ The board's four columns and the job states: **Queued** lists `queued` and `park
 
 **The migration rule.**
 
-1. Migrations are one ordered list in `src/core/migrations.ts`: `{ version, name, sql }`. Version 1 creates every table of version 0.
+1. Migrations are one ordered list in `src/core/migrations.ts`: `{ version, name, sql }`. Version 1 creates every table of version 0; version 2 adds the column `reported` to `job_attempts`.
 2. Opening always runs one `BEGIN IMMEDIATE` transaction, whatever the version: the version is read inside it, and every migration that is missing is applied inside it. `BEGIN IMMEDIATE` takes the write lock, so two processes that open one new file apply the migration once: the second waits for the first. A migration's `sql` is applied as it is, and its first line sets `PRAGMA user_version`, so the version moves with the change or not at all.
 3. Additive only. A migration may `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS` and `ALTER TABLE … ADD COLUMN`. It never drops, renames or retypes, and it never changes a row. A migration that has shipped is never edited: a change to the schema is a new migration at the end of the list.
 4. A file whose `user_version` is higher than the newest migration is refused and nothing is written: `this ledger was written by a newer Foreman (schema {n}; this one knows {m})`.
@@ -224,7 +224,7 @@ The board's four columns and the job states: **Queued** lists `queued` and `park
 | `runs` | One run | pipeline |
 | `stages` | One stage of a run | pipeline |
 | `jobs` | One job: a tick, a task or a to-do | jobs (pipeline and roles give it ticks and tasks through `Queue`) |
-| `job_attempts` | One attempt of a job: the usage row | jobs |
+| `job_attempts` | One attempt of a job: the usage row, with what its worker reported (§6.11) | jobs |
 | `timers` | One timer: its schedule and when it is due | timers |
 | `workers` | One worker name: its last visit, its sitting, its stop flag | transports |
 
@@ -367,6 +367,14 @@ CREATE TABLE workers (
 );
 ```
 
+**Migration 2.** What a worker reports of its usage goes on the row of its attempt, and apart from what was measured (§6.11):
+
+```sql
+PRAGMA user_version = 2;
+
+ALTER TABLE job_attempts ADD COLUMN reported TEXT;
+```
+
 **Columns of `jobs` in words.**
 
 | Column | Of a tick or a task | Of a to-do |
@@ -479,7 +487,7 @@ A lease that ran out is ended when something looks: at the start of `leaseNext`,
 
 A report that arrives after its lease ran out is refused, because `complete` expires first.
 
-#### 6.2.8 Acceptance: `complete(id, file)`
+#### 6.2.8 Acceptance: `complete(id, file, reported?)`
 
 Nothing is accepted before code has looked at it. In order:
 
@@ -488,7 +496,7 @@ Nothing is accepted before code has looked at it. In order:
 3. **The built-in check**, on every path of `writes`: the file is there, is a file, is not empty, and is at most `limits.reportBytes` bytes. Each problem is one line: `{path}: missing`, `{path}: empty`, `{path}: is {n} bytes; the most a written file may be is {m}`.
 4. **The validators** (§6.8): the one registered for the job's role, when there is one. It returns problems, each naming a file and what to fix.
 5. Problems: one refusal, 409: `{id} is not accepted: {problems joined with "; "}`. The job stays `leased`: the attempt goes on, and the worker fixes what the message names and reports again.
-6. One transaction. The job is read again. Not `leased` any more: `{id} is {status}: its lease ran out while the report was checked` (409). `cancelRequested` set: the job becomes `cancelled` (J7) and the answer is `{id} was cancelled by the operator while it ran` (409). Otherwise the job becomes `done`: `doneAt`, `result = { file, bytes, todos }`, no lease, no error; the `job_attempts` row ends with `outcome = done`; then the **accept steps** run (§6.7: the report protocol) and may add to `result.todos` or refuse; last the event `job.done`.
+6. One transaction. The job is read again. Not `leased` any more: `{id} is {status}: its lease ran out while the report was checked` (409). What the worker reported of its usage, when it reported one (`reported`, looked at for its shape before step 1: 400 otherwise), goes on the row of the attempt, be the job accepted here or cancelled (§6.11). `cancelRequested` set: the job becomes `cancelled` (J7) and the answer is `{id} was cancelled by the operator while it ran` (409). Otherwise the job becomes `done`: `doneAt`, `result = { file, bytes, todos }`, no lease, no error; the `job_attempts` row ends with `outcome = done`; then the **accept steps** run (§6.7: the report protocol) and may add to `result.todos` or refuse; last the event `job.done`.
 7. An accept step that throws undoes the whole transaction: the job stays `leased` and nothing it wrote remains. Its message is prefixed with `section "{heading}": ` when it is a section handler's.
 
 The file of step 2 is the accepted file. The **report** of a job is the first path of `writes`.
@@ -1149,8 +1157,26 @@ Every attempt of a job is one row of `job_attempts`. The queue writes it in the 
 | `startedAt`, `endedAt`, `wallMs` | The lease's start, its end, and the difference in ms; the last two are null while the attempt runs |
 | `outcome` | `running`, `done`, `failed` (the worker reported `--fail`, or its program failed), `lease-expired`, `cancelled` |
 | `error` | The attempt's reason |
+| `reported` | What its worker reported of its usage with its report (below): a JSON object, or null |
 
 A **usage row** is one of these joined with its job, which gives `kind`, `role` and `promptChars`: the prompt's characters, the wall time of the attempt, and the outcome. A to-do has no rows.
+
+**What a worker reports.** The kernel never calls a model, so no token passes through it: the only road by which one reaches the ledger is a report. With `--ok`, a worker may give `--usage`: the JSON itself, or the path of a file under the company folder that holds it, at most `limits.bodyBytes` bytes — a long JSON is easier left in a file than quoted on a command line. A session that reports through the page's door gives it in the body of `POST /api/jobs/{id}/done`, as `usage`: the JSON itself alone (§6.16). It is `{ model, inputTokens, outputTokens }`, and may hold `cachedTokens`, `reasoningTokens` and `costUsd`:
+
+| Field | Rule | Kept as |
+|---|---|---|
+| `model` | A text that is not empty and at most 120 characters long | As given |
+| `inputTokens`, `outputTokens` | Needed. Whole numbers, 0 or more | As given |
+| `cachedTokens`, `reasoningTokens` | May be left out, or null. Whole numbers, 0 or more | Null when left out |
+| `costUsd` | May be left out, or null. A number from 0 to 1000000000000000: an estimate of the worker's harness, in United States dollars. No attempt costs the most, and under it no sum of costs stops being a number a line can print | As given |
+
+- **The shape alone is checked** (`reportedUsage`). Whether the numbers are true is the worker's to answer for, as its report is. A field of another name is refused, and so is every other shape: `the usage holds "outTokens", which is no field of it: the fields are model, inputTokens, cachedTokens, outputTokens, reasoningTokens, costUsd`; `the usage needs inputTokens: a whole number, 0 or more`; `the usage gives costUsd: a number from 0 to 1000000000000000 is needed (got "0.04")`. On the command line the message ends with `--usage takes the JSON itself, or the path of a file under the company folder that holds it. {the usage of the command}`; in the body of the page's door it begins with `POST /api/jobs/{id}/done: `. The answer is 400.
+- **A report without a usage is no error**, and reports nothing: `reported` is null. A reason (`--fail`) reports none: `--usage` with `--fail` is refused, 400, `--usage goes with --ok alone. {the usage of the command}`. On the page's door `usage` with `{ ok: false, error }`, or with the note of a to-do, is refused, 400, `POST /api/jobs/{id}/done: usage goes with ok true alone`, before anything is done.
+- **The file of the command line is read only under the company folder.** A path that leaves it is refused, 403, by the words of §7.1 (`inside`). One that cannot be read is 400, `--usage names a file that cannot be read: {why}. {how}`, and one of more than `limits.bodyBytes` bytes is 400, `--usage names a file of more than {n} bytes. {how}` — whether it was so when it was looked at by its size or so by what was read. One that is not JSON is 400, `--usage names a file that is not JSON: {why}. {how}`; a byte order mark before its text, as an editor of Windows saves, is no part of it. The file is no file of the job's: written in a folder the write-set check looks at (§6.2.8), it refuses the report as a file added there until it is taken away. It belongs under the state folder, which that check leaves out.
+- **A count left out is null, and never a zero:** no sum says that a worker gave what it did not.
+- The usage is looked at for its shape before anything else of the acceptance (§6.2.8): a refusal costs no attempt, and the worker reports again. What is kept stands or falls with the acceptance: an accept step that refuses undoes it with the rest. A report that comes for a job cancelled while it ran ends the attempt `cancelled`, and what it brought stays on the row: the harness counted the tokens either way. A report that is late keeps nothing.
+
+**A sum of reports is its own** (`reported`, beside the measured counts of every sum of §7.9): `attempts` is how many attempts reported, and each count is the sum of those that gave it — null where none did. It is never added to `promptChars` or `wallMs`, which are measured; `foreman usage` and the Usage card show the two apart. A cost is given to nine places.
 
 ### 6.12 The transports and their registry
 
@@ -1448,7 +1474,7 @@ Every answer is JSON, `{ "ok": true, … }`, with status 200 for every success, 
 |---|---|---|---|
 | POST | `/api/jobs/next` | `{ as: string, role?: string, kind?: "tick" or "task" }` | `{ job }`: a `JobHandout`; or `{ none: true }` |
 | POST | `/api/jobs/{id}/lease` | `{ as: string }` | `{ job }`: a `JobHandout` |
-| POST | `/api/jobs/{id}/done` | `{ ok: true, file: string }`, `{ ok: false, error: string }`, or, for a to-do, `{ note?: string }` | `{ job }` |
+| POST | `/api/jobs/{id}/done` | `{ ok: true, file: string, usage?: object }`, `{ ok: false, error: string }`, or, for a to-do, `{ note?: string }` | `{ job }` |
 | POST | `/api/jobs/{id}/cancel` | `{}` | `{ job }` |
 | POST | `/api/jobs/{id}/park` | `{}` | `{ job }` |
 | POST | `/api/jobs/{id}/retry` | `{}` | `{ job }` |
@@ -1466,7 +1492,7 @@ Every answer is JSON, `{ "ok": true, … }`, with status 200 for every success, 
 | POST | `/api/runs/{id}/retry` | `{}` | `{ run }` |
 | POST | `/api/stop` | `{}` | `{}`, then the server stops |
 
-A to-do is ended with `POST /api/jobs/{id}/done` only when the job is a to-do (`{ note?: string }`, no `ok` and no `file`); a tick or a task needs `{ ok: true, file }` or `{ ok: false, error }`. A body without `ok` on a tick or a task is refused before anything is done: `{id} is {kind}, not a to-do: give ok and a file, or ok false and the error` (400). The two uses of one path keep the page simple: "Done" on a to-do and a worker's report look alike on the board.
+A to-do is ended with `POST /api/jobs/{id}/done` only when the job is a to-do (`{ note?: string }`, no `ok` and no `file`); a tick or a task needs `{ ok: true, file }`, which may hold `usage` — what the harness counted, the JSON itself, checked as `--usage` checks it (§6.11) — or `{ ok: false, error }`. `usage` with `{ ok: false, error }`, or with the note of a to-do, is refused before anything is done: `POST /api/jobs/{id}/done: usage goes with ok true alone` (400); a usage of another shape is refused with the message of §6.11 after `POST /api/jobs/{id}/done: `. A body without `ok` on a tick or a task is refused before anything is done: `{id} is {kind}, not a to-do: give ok and a file, or ok false and the error` (400). The two uses of one path keep the page simple: "Done" on a to-do and a worker's report look alike on the board.
 
 `POST /api/jobs/next` is never a GET: a browser's plain fetch of an address must not take a job. Like `tick next`, it notes the visit of `as` before it leases, and so does `POST /api/jobs/{id}/lease` (§6.13).
 
@@ -1506,7 +1532,7 @@ Every command prints **exactly one line** on stdout: a JSON object, ending with 
 | Command | Arguments | The line |
 |---|---|---|
 | `tick next` | `--as {name}`, `--role {id}`, `--kind {tick or task}`, `--count {n}` | `{ ok: true, job }`: a `JobHandout`; or `{ ok: true, none: true }`. With `--count`: `{ ok: true, jobs, count }` (§6.13) |
-| `tick done {id}` | `--ok {file}` | `{ ok: true, job }` |
+| `tick done {id}` | `--ok {file}`, with `--usage {json}` | `{ ok: true, job }`: with a usage, the JSON itself or the path of a file under the company folder that holds it (§6.11) |
 | `tick done {id}` | `--fail "{reason}"` | `{ ok: true, job }` |
 | `worker` | `--as {name}`, `--role {id}`, `--max-jobs {n}`, `--max-minutes {n}` | §6.13 |
 | `worker stop` | `--as {name}` | `{ ok: true, stopped: [names] }` |
@@ -1549,7 +1575,7 @@ Every command prints **exactly one line** on stdout: a JSON object, ending with 
 | `run retry {id}` | none | `{ ok: true, run }` |
 | `settings` | none | `{ ok: true, settings, sections }` |
 | `settings set {section} '{json}'` | the fields as JSON | `{ ok: true, settings }`; with `note` when a server of the company answers and a field the JSON names has `whileRunning` (§6.23) |
-| `usage` | `--days {n}`, `--role {r}`, `--worker {w}`, `--job {id}` | `{ ok: true, usage }`: of one job alone when `--job` is given |
+| `usage` | `--days {n}`, `--role {r}`, `--worker {w}`, `--job {id}` | `{ ok: true, usage }`: of one job alone when `--job` is given; what was measured and what the workers reported, apart (§6.11) |
 | `events` | `--before {id}`, `--limit {n}` | `{ ok: true, events }` |
 
 In the line of `status`, `address` is the URL of the page (§6.21) or null, and `problems` and `warnings` of `health` are numbers: how many findings of that severity `doctor` would print.
@@ -1911,7 +1937,7 @@ Every part has the same pieces: the files of the area, the declarations (the `ty
 | `src/core/types.ts` | The declarations below |
 | `src/core/errors.ts` | `ForemanError`, `ConfigError`, `Refusal` |
 | `src/core/ledger.ts` | `openLedger`, `tx`, `query`, `queryOne`, `execute` |
-| `src/core/migrations.ts` | The list of migrations. Version 1 is the SQL of §6.1 |
+| `src/core/migrations.ts` | The list of migrations. Versions 1 and 2 are the SQL of §6.1 |
 | `src/core/events.ts` | `addEvent`, `getEvent`, `recentEvents`, `eventsBefore`, `eventsAfter` |
 | `src/core/settings.ts` | `readSettings`, `changeSettings` |
 | `src/core/ids.ts` | `nextId` |
@@ -2362,6 +2388,7 @@ Nothing in `src`. Node built-ins in the tests.
 | `src/jobs/rows.ts` | The SQL of `jobs` and `job_attempts`, the mapping of a row to a `Job`, the listeners of `onChange`, and what a change leaves for once it has committed (`Core.after`) |
 | `src/jobs/queue.ts` | `createQueue`: `enqueue`, `get`, `list`, `leaseNext`, `leaseMany`, `lease`, `expire`, `oldestReady` |
 | `src/jobs/complete.ts` | `complete`, `fail`: the checks, the validators, the accepting transaction |
+| `src/jobs/reported.ts` | `reportedUsage`: the shape of what a worker reports of its usage (§6.11), and nothing more |
 | `src/jobs/watch.ts` | The write-set check (§6.2.8): the look at the folders of a job's files, the snapshot kept from its lease to its report, and what changed there outside the files the job names |
 | `src/jobs/operator.ts` | `cancel` and its cascade, `park`, `retry`, `openTodo`, `finishTodo`, `cancelRunJobs` |
 | `src/jobs/transitions.ts` | The transitions of §6.2.3 that more than one part of the queue makes, each one way: a lease, the end of an attempt that went wrong, a cancellation asked for or at once, the cascade of a cancelled parent, and the end of the leases that ran out |
@@ -2396,6 +2423,21 @@ export interface JobResult {
   bytes: number;
   /** The to-dos the report opened. */
   todos: string[];
+}
+
+/**
+ * What a worker reports of its own usage with its report (§6.11): numbers its harness counted, and nothing the kernel
+ * measured. Whether they are true is the worker's to answer for, as the report is: the shape alone is checked.
+ */
+export interface ReportedUsage {
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  /** Null where the worker reported none. */
+  cachedTokens: number | null;
+  reasoningTokens: number | null;
+  /** In United States dollars, as the worker's harness prints it: an estimate, and not a bill. */
+  costUsd: number | null;
 }
 
 export interface Job {
@@ -2548,8 +2590,8 @@ export interface Queue {
   leaseMany(options: LeaseOptions, count: number): Job[];
   /** Leases one job that is ready now. Throws Refusal (404, 409). */
   lease(id: string, worker: string): Job;
-  /** §6.2.8. Throws Refusal (404, 409). */
-  complete(id: string, file: string): Promise<Job>;
+  /** §6.2.8. With `reported`, what the worker reports of its usage goes on the row of the attempt (§6.11). Throws Refusal (400, 404, 409). */
+  complete(id: string, file: string, reported?: ReportedUsage): Promise<Job>;
   /** J5, J6 or J7. Throws Refusal (400, 404, 409). */
   fail(id: string, reason: string): Job;
   /** §6.2.7. Returns how many leases it ended. */
@@ -2618,6 +2660,8 @@ export const QUEUE_SETTINGS: SettingsSection;
 /** The backoff of §6.2.6: the n-th failed attempt waits for the n-th number. */
 export function backoffMinutes(limits: QueueLimits, attempts: number): number;
 export function createValidatorRegistry(): ValidatorRegistry;
+/** §6.11. The shape of what a worker reports of its usage, and nothing more. Throws Refusal (400). */
+export function reportedUsage(value: unknown): ReportedUsage;
 export function createQueue(ctx: Ctx, options?: QueueOptions): Queue;
 /** What a look reads by content: the most a file may weigh, and the most every file together may. */
 export type Reads = { file: number; total: number };
@@ -3607,7 +3651,7 @@ Foundation; the tables of §6.1 through `query`; jobs for the type `Job` and the
 
 ```ts
 // path: src/usage/types.ts
-import type { AttemptOutcome, JobKind } from "../jobs/index.ts";
+import type { AttemptOutcome, JobKind, ReportedUsage } from "../jobs/index.ts";
 
 export interface UsageFilter {
   /** Only the attempts that ended at or after this moment. */
@@ -3635,6 +3679,23 @@ export interface UsageRow {
   wallMs: number | null;
   outcome: AttemptOutcome;
   error: string | null;
+  /** What its worker reported with its report (§6.11). Null when it reported none, or when what the row holds is no usage of the shape above. */
+  reported: ReportedUsage | null;
+}
+
+/**
+ * What the workers reported, summed on its own (§6.11): the numbers of the harnesses, beside the characters and the
+ * time the kernel measured, and never added to them. A count that no attempt gave is null, and never a zero.
+ */
+export interface ReportedSum {
+  /** The attempts that reported a usage. */
+  attempts: number;
+  inputTokens: number;
+  outputTokens: number;
+  /** Null where no attempt reported it. */
+  cachedTokens: number | null;
+  reasoningTokens: number | null;
+  costUsd: number | null;
 }
 
 export interface UsageSum {
@@ -3644,6 +3705,8 @@ export interface UsageSum {
   /** Of the attempts that ended. */
   wallMs: number;
   byOutcome: Record<AttemptOutcome, number>;
+  /** Summed on its own, beside the rest. */
+  reported: ReportedSum;
 }
 
 export interface UsageGroup extends UsageSum {
@@ -3651,11 +3714,19 @@ export interface UsageGroup extends UsageSum {
   key: string;
 }
 
+/** The reports of one model, summed. */
+export interface UsageByModel extends ReportedSum {
+  /** The model as its workers named it. */
+  model: string;
+}
+
 export interface UsageSummary extends UsageSum {
   /** At most 50 each, the most used first. */
   byRole: UsageGroup[];
   byWorker: UsageGroup[];
   byDay: UsageGroup[];
+  /** At most 50, the most reported first. */
+  byModel: UsageByModel[];
 }
 ```
 
@@ -3673,7 +3744,7 @@ export function usageSummary(ctx: Ctx, filter?: UsageFilter & { days?: number })
 
 #### What usage calls
 
-Foundation only. It reads `job_attempts` and `jobs`; it writes nothing. The queue writes the rows (§6.11).
+Foundation, and jobs for `reportedUsage` and its types. It reads `job_attempts` and `jobs`; it writes nothing. The queue writes the rows (§6.11).
 ### 7.10 http: the loopback server
 
 **Step 5. Paths: `src/http`, `test/http`.**
@@ -4141,7 +4212,7 @@ export const KERNEL_MODULES: Module[];
 | `queue` | Tick queue (40) | The ticks: `leased`, then `queued`, then the last twenty that ended, each with its run, its stage, its attempts and who holds it | none |
 | `roles` | Roles (50) | A role: its name, its purpose, its charter, what it manages and by whom it is managed, the transport it names (§6.12), its schedule with on and off and the form of its spec, how many of its tasks wait, its last task; Run now (`POST /api/roles/{id}/run`) | `role` |
 | `timers` | Timers (60) | Every timer: its spec in words, whether it is on, its next run, its last error; on and off, the form of its spec, Fire now | `timer` |
-| `usage` | Usage (70) | The sums of §7.9 for the last seven days, by role and by worker | none |
+| `usage` | Usage (70) | The sums of §7.9 for the last seven days, by role and by worker, and by model what the workers reported; what was measured and what was reported on lines apart | none |
 | `events` | Events (80) | The newest 200 events; a job's and a run's events on their drawer cards | `event` |
 | `settings` | Settings (90) | A form for every section of the card's context (`settingsSections`: the kernel's and the modules', §6.23), with what each field is about and, beside a field that has `whileRunning`, what is true while a server runs; a field of a list is one text, its items joined with `, `; and a table of what `company.json` says, its five command strings and its wake command among them (§6.12) | none |
 
@@ -4590,4 +4661,6 @@ The decisions the design takes, each with the alternative an operator may prefer
 **D96. Which transport takes a job when a role names one?** Decision: the one its role names, else the one in force (§6.12). The server starts the one in force and every transport that a role names, and no other, and reads which those are when it starts (D83). A headless transport that is not in force leases only the jobs of the roles that name it; the one in force leases every job but theirs, whether or not the transport they name runs. Which roles a transport serves is read from the roles file at every look of the transport; a file that has become wrong is not guessed from, and the roles as they could last be read go on serving. A session is not held to it. A role that names, after the server started, a transport it did not start is `transport.unstarted`. Alternative: the one in force takes every job, those of a role that names another transport among them, and that one takes what is left — then a role's naming means nothing whenever the one in force has a free place, and a job meant for one worker program is done by another. Alternative: a transport started the moment a role comes to name it — a start inside a server that runs, with nothing to say when it fails, where the restart is one command and health says it.
 
 **D97. Is a file of the write-set check known by its content?** Decision: yes, where a look reads it. A look reads by content what is at most 1,048,576 bytes a file and 16,777,216 bytes every file together, as the walk meets them, and keeps beside the size and the moment of each a digest of its content, the first 16 bytes of SHA-256 (§6.2.8). Where the lease and the report both read a file, its content alone says whether it is as it stood: one put back as it was is no change, whatever its moment is now, and the refusal says to put it back. A file past either bound, one the disk would not read, and every file of a snapshot kept before there were digests are known as they were, by size and moment, and cannot be put back by hand: of them the refusal says to fail the attempt. This amends D92, which chose size and moment alone because a hash of every file would read all it looked at: two bounds keep what a look reads small. Alternative: to compare by size and moment first and to read by content only a file that moved — refused, for it reads as much wherever a file is put back, which is the case the digest is for, and it makes the rule two rules.
+
+**D98. How does a token reach the ledger, and what does the kernel do with it?** Decision: by a report alone. `tick done {id} --ok {file} --usage {json}` takes `{ model, inputTokens, outputTokens }` and may take `cachedTokens`, `reasoningTokens` and `costUsd`, and the body of the page's door takes the same JSON as `usage` of `POST /api/jobs/{id}/done`; the shape alone is checked (§6.11), and a cost is at most 10^15, that no sum of costs stops being a number. What is given stands on the row of the attempt, in a column of its own (`reported`, the second migration), and is summed on its own (`reported` of every sum of §7.9), never with the characters and the time the kernel measured. A count left out is null, and never a zero. The usage may be given as the path of a file, read only under the company folder and at most `limits.bodyBytes` bytes. A report that comes for a job cancelled while it ran keeps its usage on the row: the harness counted the tokens either way. Alternative: estimate tokens from the characters of the prompt — refused, for an estimate cannot see what was read from the cache, which is most of a long session, and a number kept as a count would say what nobody counted (the guide, "Measuring token use"). Alternative: a column a count — refused for one column: what a worker may leave out is null in it as it would be in each, and a count a later harness adds is then a change of the shape and not of the table. Alternative: every field needed — refused, for a harness that prints no cost would have a zero kept as if it had said one.
 

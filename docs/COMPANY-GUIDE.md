@@ -179,23 +179,24 @@ Foreman counts what it can see: the characters of a prompt, the wall time of eac
 
 Read on 2026-12-12: [Codex, non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode); [Claude Code, headless](https://code.claude.com/docs/en/headless), [the token counts of its result](https://code.claude.com/docs/en/agent-sdk/cost-tracking) and [its costs](https://code.claude.com/docs/en/costs); [Gemini CLI, headless](https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/headless.md). The names are each agent's own and change between its versions: a script that reads them is one to look at again when the agent changes.
 
-**For a worker Foreman starts.** The program of `transports.json` runs once for a job, and what it writes goes to the transport's tail: the last 20 lines, a thousand characters each — kept to say why a child failed and how the last one ended, not as a record. The result of an agent is one long line, so the tail keeps its beginning alone. A usage therefore has to be written to a file of its own: a wrapper that runs the agent with the flags above, reads its result, and writes a small JSON file. It is a file the prompt does not name, which the rule of every prompt forbids — and nothing today enforces that rule — so it is a stopgap until `--usage` below exists, and nothing in the kernel reads it.
+**For a worker Foreman starts.** The program of `transports.json` runs once for a job, and what it writes goes to the transport's tail: the last 20 lines, a thousand characters each — kept to say why a child failed and how the last one ended, not as a record. The result of an agent is one long line, so the tail keeps its beginning alone. A usage therefore has to be written to a file of its own: a wrapper that runs the agent with the flags above, reads its result, and writes a small JSON file. It is a file the prompt does not name, which the rule of every prompt forbids but nothing enforces. Write it under `company/state/`, which the check of what a job wrote leaves out: beside the report it is a file added to a folder that check looks at, and the report is refused until it is taken away. The wrapper then reports with `--usage` and the path of that file (below): the file is read once, and what it holds goes on the row of the attempt.
 
 **For a session run by hand.** With `bridge` in force a session is an agent somebody started, and Foreman knows of it only what its own commands say — a lease taken, a report given — and nothing of the tokens. What there is: what the agent shows of its own usage (`/usage` in Claude Code); the files it keeps of its sessions — Claude Code a transcript as `.jsonl`, Codex a rollout file unless it was started with `--ephemeral`; and the usage page of whoever bills, which is the only authority on what was charged.
 
-**A recommendation: let `tick done` take a usage the worker reports.** Yes — as numbers the worker gives, which the ledger keeps apart from what it measured:
+**A usage the worker reports.** `tick done` takes one with `--ok`: numbers the worker gives, which the ledger keeps apart from what it measured (§6.11).
 
 ```sh
 foreman tick done {job} --ok {file} --usage '{"model":"…","inputTokens":12000,"cachedTokens":9000,"outputTokens":800,"reasoningTokens":0,"costUsd":0.04}'
 ```
 
-`--usage` would take the JSON itself, or the path of a file that holds it — a long JSON is easier left in a file than quoted on a command line.
+`--usage` takes the JSON itself, or the path of a file under the company folder that holds it, at most `limits.bodyBytes` bytes — a long JSON is easier left in a file than quoted on a command line. A session that reports through the page's door (`POST /api/jobs/{id}/done`) gives the JSON in the body's `usage`.
 
+- **How to give it.** The three fields `model`, `inputTokens` and `outputTokens` are needed. `cachedTokens`, `reasoningTokens` and `costUsd` may be left out, and are kept as null: never as a zero, which would say that the harness counted one.
 - **Why.** The process never calls a model, so a report is the only road by which a token reaches the ledger. An estimate from characters cannot see what was read from the cache, which is most of a long session. A number kept as reported is honest; an estimate kept as a count would not be.
-- **What code would do with it.** Check the shape — whole numbers, none negative, a model that is a text — and nothing more: whether it is true is the worker's to answer for, as the report is. The row of the attempt would carry it beside the characters and the wall time, and `foreman usage` and the Usage card would sum what was measured and what was reported on separate lines, and never add one to the other.
+- **What the kernel does with it.** It checks the shape — whole numbers, none negative, a model that is a text — and nothing more: whether it is true is the worker's to answer for, as the report is. The row of the attempt carries it beside the characters and the wall time, in a column of its own. `foreman usage` and the Usage card show what was measured and what was reported apart — in all, by role, by worker and by model — and never add one to the other.
+- **What is refused.** A field of another name, a count that is negative or not whole, a cost that is not a number from 0 to a million million, a model that is empty or longer than 120 characters: the answer is 400, the message names the field, and the job stays leased until it is reported again. `--usage` goes with `--ok` alone: a reason reports no usage.
+- **Where the file goes.** Under `company/state/`, which the check of what a job wrote leaves out. A usage file written beside the report is a file the job does not name, and the check refuses the report for it until the file is taken away.
 - **Why no more than that.** A usage nobody reports is no error: a worker that says nothing loses nothing.
-
-Nothing of it is built today: `tick done` takes a report or a reason, and nothing else.
 
 ## Timers and schedules
 

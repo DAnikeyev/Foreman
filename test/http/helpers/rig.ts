@@ -67,9 +67,11 @@ const NO_USAGE: UsageSummary = {
   promptChars: 0,
   wallMs: 0,
   byOutcome: { running: 0, done: 0, failed: 0, "lease-expired": 0, cancelled: 0 },
+  reported: { attempts: 0, inputTokens: 0, outputTokens: 0, cachedTokens: null, reasoningTokens: null, costUsd: null },
   byRole: [],
   byWorker: [],
   byDay: [],
+  byModel: [],
 };
 
 /** Views that read nothing of the ledger: for a test that starts a server of its own beside the rig's. */

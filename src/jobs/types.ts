@@ -22,6 +22,21 @@ export interface JobResult {
   todos: string[];
 }
 
+/**
+ * What a worker reports of its own usage with its report (§6.11): numbers its harness counted, and nothing the kernel
+ * measured. Whether they are true is the worker's to answer for, as the report is: the shape alone is checked.
+ */
+export interface ReportedUsage {
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  /** Null where the worker reported none. */
+  cachedTokens: number | null;
+  reasoningTokens: number | null;
+  /** In United States dollars, as the worker's harness prints it: an estimate, and not a bill. */
+  costUsd: number | null;
+}
+
 export interface Job {
   id: string;
   kind: JobKind;
@@ -172,8 +187,8 @@ export interface Queue {
   leaseMany(options: LeaseOptions, count: number): Job[];
   /** Leases one job that is ready now. Throws Refusal (404, 409). */
   lease(id: string, worker: string): Job;
-  /** §6.2.8. Throws Refusal (404, 409). */
-  complete(id: string, file: string): Promise<Job>;
+  /** §6.2.8. With `reported`, what the worker reports of its usage goes on the row of the attempt (§6.11). Throws Refusal (400, 404, 409). */
+  complete(id: string, file: string, reported?: ReportedUsage): Promise<Job>;
   /** J5, J6 or J7. Throws Refusal (400, 404, 409). */
   fail(id: string, reason: string): Job;
   /** §6.2.7. Returns how many leases it ended. */

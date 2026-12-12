@@ -137,7 +137,7 @@ test("19. an accepted job: done, its result, its attempt done with the time it t
   });
   assert.notEqual(Buffer.byteLength(text), text.length);
   assert.deepEqual(r.attempts(), [
-    { jobId: job.id, attempt: 1, worker: "ann", startedAt: iso(r.t0), endedAt: iso(r.t0 + 7 * MINUTE), wallMs: 7 * MINUTE, outcome: "done", error: null },
+    { jobId: job.id, attempt: 1, worker: "ann", startedAt: iso(r.t0), endedAt: iso(r.t0 + 7 * MINUTE), wallMs: 7 * MINUTE, outcome: "done", reported: null, error: null },
   ]);
   assert.deepEqual(r.kinds(), ["job.created", "job.leased", "job.done"]);
   assert.equal(r.messages().at(-1), `${job.id} done: writer — Job 1`);

@@ -6,11 +6,11 @@ import { test } from "node:test";
 import { iso } from "../../src/core/index.ts";
 import type { UsageSummary } from "../../src/usage/index.ts";
 import { usageRows, usageSummary } from "../../src/usage/index.ts";
-import { addUp, DAY, dayOf, ended, fold, HOUR, local, MINUTE, rig } from "./helpers/rig.ts";
+import { addUp, DAY, dayOf, ended, fold, HOUR, local, MINUTE, NO_REPORT, rig } from "./helpers/rig.ts";
 
 /** The counts of a summary without its breakdowns. */
 function counts(summary: UsageSummary) {
-  const { byRole: _roles, byWorker: _workers, byDay: _days, ...counted } = summary;
+  const { byRole: _roles, byWorker: _workers, byDay: _days, byModel: _models, ...counted } = summary;
   return counted;
 }
 
@@ -59,12 +59,15 @@ test("the sums: every attempt, its prompt's characters once, the time of the att
     promptChars: 140,
     wallMs: 41 * MINUTE,
     byOutcome: all,
-    byRole: [{ key: "writer", attempts: 5, promptChars: 140, wallMs: 41 * MINUTE, byOutcome: all }],
+    // No worker reported a usage: nothing reported is counted, and no count says a worker gave a zero.
+    reported: NO_REPORT,
+    byRole: [{ key: "writer", attempts: 5, promptChars: 140, wallMs: 41 * MINUTE, byOutcome: all, reported: NO_REPORT }],
     byWorker: [
-      { key: "bob", attempts: 3, promptChars: 80, wallMs: 9 * MINUTE, byOutcome: ended(1, 1, 0, 1) },
-      { key: "ann", attempts: 2, promptChars: 60, wallMs: 32 * MINUTE, byOutcome: ended(1, 0, 1, 0) },
+      { key: "bob", attempts: 3, promptChars: 80, wallMs: 9 * MINUTE, byOutcome: ended(1, 1, 0, 1), reported: NO_REPORT },
+      { key: "ann", attempts: 2, promptChars: 60, wallMs: 32 * MINUTE, byOutcome: ended(1, 0, 1, 0), reported: NO_REPORT },
     ],
-    byDay: [{ key: dayOf(r.t0), attempts: 5, promptChars: 140, wallMs: 41 * MINUTE, byOutcome: all }],
+    byDay: [{ key: dayOf(r.t0), attempts: 5, promptChars: 140, wallMs: 41 * MINUTE, byOutcome: all, reported: NO_REPORT }],
+    byModel: [],
   });
 
   // The sums are the sums of the rows of the same window, and each breakdown adds up to them.
@@ -185,7 +188,7 @@ test("a job without a role, as a ledger written by hand may hold, is under its w
   r.seed({ id: "j-bare", role: null, promptChars: 12 }, [{ worker: "ann", startedAt: r.t0, endedAt: r.t0 + MINUTE }]);
   r.seed({ id: "j-said", role: "writer", promptChars: 12 }, [{ worker: "ann", startedAt: r.t0 + MINUTE, endedAt: r.t0 + 3 * MINUTE }]);
   const summary = usageSummary(r.world.ctx, { days: 1 });
-  assert.deepEqual(counts(summary), { attempts: 2, promptChars: 24, wallMs: 3 * MINUTE, byOutcome: ended(2, 0, 0, 0) });
+  assert.deepEqual(counts(summary), { attempts: 2, promptChars: 24, wallMs: 3 * MINUTE, byOutcome: ended(2, 0, 0, 0), reported: NO_REPORT });
   assert.deepEqual(summary.byRole.map((group) => [group.key, group.attempts]), [["writer", 1]]);
   assert.deepEqual(summary.byWorker.map((group) => [group.key, group.attempts]), [["ann", 2]]);
 });
@@ -194,5 +197,5 @@ test("a job whose prompt was never counted, as a ledger written by hand may hold
   const r = rig(t);
   r.seed({ id: "j-uncounted", promptChars: null }, [{ worker: "ann", startedAt: r.t0, endedAt: r.t0 + MINUTE }]);
   const summary = usageSummary(r.world.ctx, { days: 1 });
-  assert.deepEqual(counts(summary), { attempts: 1, promptChars: 0, wallMs: MINUTE, byOutcome: ended(1, 0, 0, 0) });
+  assert.deepEqual(counts(summary), { attempts: 1, promptChars: 0, wallMs: MINUTE, byOutcome: ended(1, 0, 0, 0), reported: NO_REPORT });
 });

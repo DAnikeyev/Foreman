@@ -8,8 +8,9 @@
 // against each other, and every breakdown of a summary adds up to its sums.
 import { iso, query, Refusal } from "../core/index.ts";
 import type { Ctx, Param, Row } from "../core/index.ts";
-import type { AttemptOutcome, JobKind } from "../jobs/index.ts";
-import type { UsageFilter, UsageGroup, UsageRow, UsageSum, UsageSummary } from "./types.ts";
+import { reportedUsage } from "../jobs/index.ts";
+import type { AttemptOutcome, JobKind, ReportedUsage } from "../jobs/index.ts";
+import type { ReportedSum, UsageByModel, UsageFilter, UsageGroup, UsageRow, UsageSum, UsageSummary } from "./types.ts";
 
 /** A list of the attempts is this long unless a filter says another. */
 const LISTED = 500;
@@ -41,6 +42,7 @@ const COLUMNS = [
   "a.wallMs AS wallMs",
   "a.outcome AS outcome",
   "a.error AS error",
+  "a.reported AS reported",
 ].join(", ");
 
 // ---- what a filter says ----
@@ -152,7 +154,18 @@ function toRow(row: Row): UsageRow {
     wallMs: typeof row.wallMs === "number" ? row.wallMs : null,
     outcome: row.outcome as AttemptOutcome,
     error: text(row.error),
+    reported: reportedOf(row.reported),
   };
+}
+
+/** What the row keeps of a report, by the shape every report is checked for. A row that holds none, or another shape, reports nothing: a read never fails on what a row holds. */
+function reportedOf(value: unknown): ReportedUsage | null {
+  if (typeof value !== "string") return null;
+  try {
+    return reportedUsage(JSON.parse(value));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -178,12 +191,30 @@ export function usageRows(ctx: Ctx, filter?: UsageFilter): UsageRow[] {
 
 // ---- summing ----
 
-/** A sum of nothing. Every outcome is there, at zero: a reader never meets a count that is missing. */
-function zeroSum(): UsageSum {
-  return { attempts: 0, promptChars: 0, wallMs: 0, byOutcome: { running: 0, done: 0, failed: 0, "lease-expired": 0, cancelled: 0 } };
+/** A report of nothing: every count it must answer is there, and the ones a worker may leave out are null. */
+function noReport(): ReportedSum {
+  return { attempts: 0, inputTokens: 0, outputTokens: 0, cachedTokens: null, reasoningTokens: null, costUsd: null };
 }
 
-/** Puts one row into a sum: its prompt once, and the time of it only when it ended, for one that runs has none yet. */
+/** A sum of nothing. Every outcome is there, at zero: a reader never meets a count that is missing. */
+function zeroSum(): UsageSum {
+  return { attempts: 0, promptChars: 0, wallMs: 0, byOutcome: { running: 0, done: 0, failed: 0, "lease-expired": 0, cancelled: 0 }, reported: noReport() };
+}
+
+/** The counts a worker may leave out. */
+const LEFT_OUT = ["cachedTokens", "reasoningTokens", "costUsd"] as const;
+
+/** Puts what one row's worker reported into the reports' own sum. A count nobody gave stays null. */
+function addReport(sum: ReportedSum, reported: ReportedUsage): void {
+  sum.attempts += 1;
+  sum.inputTokens += reported.inputTokens;
+  sum.outputTokens += reported.outputTokens;
+  for (const field of LEFT_OUT) {
+    if (reported[field] !== null) sum[field] = (sum[field] ?? 0) + reported[field];
+  }
+}
+
+/** Puts one row into a sum: its prompt once, the time of it only when it ended (one that runs has none yet), and what its worker reported apart. */
 function add(sum: UsageSum, row: UsageRow): void {
   sum.attempts += 1;
   sum.promptChars += row.promptChars ?? 0;
@@ -191,6 +222,12 @@ function add(sum: UsageSum, row: UsageRow): void {
   // Counted under the word the ledger has for how it ended: one a later version writes is not lost.
   const counts: Record<string, number> = sum.byOutcome;
   counts[row.outcome] = (counts[row.outcome] ?? 0) + 1;
+  if (row.reported !== null) addReport(sum.reported, row.reported);
+}
+
+/** Ends a sum of reports: what was added as doubles is given to nine places, which no bill names closer. */
+function roundReports(sum: ReportedSum): void {
+  if (sum.costUsd !== null) sum.costUsd = Math.round(sum.costUsd * 1e9) / 1e9;
 }
 
 /** The most used first: by attempts, then by the characters they cost to read, then by their time. Of one usage, by key, so that the order is always the same. */
@@ -217,6 +254,22 @@ function breakdown(rows: UsageRow[], keyOf: (row: UsageRow) => string | null): U
     .slice(0, MOST_GROUPS);
 }
 
+/** One breakdown of the reports: by the model the workers named, the most reported first, and at most `MOST_GROUPS` of them. A row whose worker reported nothing is in no group. */
+function byModel(rows: UsageRow[]): UsageByModel[] {
+  const groups = new Map<string, ReportedSum>();
+  for (const row of rows) {
+    if (row.reported === null) continue;
+    let sum = groups.get(row.reported.model);
+    if (sum === undefined) groups.set(row.reported.model, (sum = noReport()));
+    addReport(sum, row.reported);
+  }
+  const most = [...groups].map(([model, sum]) => ({ model, ...sum }));
+  for (const one of most) roundReports(one);
+  return most
+    .sort((a, b) => b.attempts - a.attempts || b.inputTokens + b.outputTokens - (a.inputTokens + a.outputTokens) || (a.model < b.model ? -1 : a.model > b.model ? 1 : 0))
+    .slice(0, MOST_GROUPS);
+}
+
 /** The local day of a moment, `YYYY-MM-DD`, from the calendar of the machine's zone: the day a report's name has (§2.3). */
 function localDay(ms: number): string {
   const date = new Date(ms);
@@ -233,10 +286,17 @@ export function usageSummary(ctx: Ctx, filter?: UsageFilter & { days?: number })
   const rows = readRows(ctx, narrowOf(given, windowOf(ctx, given.days, since)), limitOf(given.limit));
   const total = zeroSum();
   for (const row of rows) add(total, row);
+  roundReports(total.reported);
+  const groups = (keyOf: (row: UsageRow) => string | null): UsageGroup[] => {
+    const made = breakdown(rows, keyOf);
+    for (const group of made) roundReports(group.reported);
+    return made;
+  };
   return {
     ...total,
-    byRole: breakdown(rows, (row) => row.role),
-    byWorker: breakdown(rows, (row) => row.worker),
-    byDay: breakdown(rows, (row) => localDay(Date.parse(row.startedAt))),
+    byRole: groups((row) => row.role),
+    byWorker: groups((row) => row.worker),
+    byDay: groups((row) => localDay(Date.parse(row.startedAt))),
+    byModel: byModel(rows),
   };
 }

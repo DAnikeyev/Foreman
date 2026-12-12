@@ -113,7 +113,7 @@ test("3. an unknown command and a missing argument: the two messages of §6.18",
   const both = await r.run("timer", "set", "routine");
   assert.equal(both.line.error, "{spec} is needed: timer set {id} {spec}");
   const report = await r.run("tick", "done", "j-1");
-  assert.equal(report.line.error, "--ok or --fail is needed: tick done {id} --ok {file} --fail {reason}");
+  assert.equal(report.line.error, "--ok or --fail is needed: tick done {id} --ok {file} --fail {reason} --usage {json}");
 });
 
 test("3b. an option that is not one of the command's, one without its word, a word that is not a whole number, and a choice that is not one: the error line says which and what to give", async (t) => {
