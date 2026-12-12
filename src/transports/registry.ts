@@ -6,8 +6,8 @@
 // and the kernel knows none of them: they are added to the registry by their id, and one of them is
 // in force for the whole company. Which one is a setting of the ledger, as what bounds the sitting of
 // a worker is (§6.23): one home for each, and none in a file that a page cannot change.
-import { ConfigError } from "../core/index.ts";
-import type { SettingsSection } from "../core/index.ts";
+import { ConfigError, readSettings } from "../core/index.ts";
+import type { Ledger, SettingsSection } from "../core/index.ts";
 import type { TransportDefinition, TransportRegistry, TransportState } from "./types.ts";
 
 /** The id of a transport, as a worker may be named by it: lower case letters, digits and dashes. */
@@ -72,8 +72,20 @@ export const WORKER_SETTINGS: SettingsSection = {
       default: 30,
       about: "How long the oldest ready job may wait, with no worker visiting since it became ready, before health says that nobody came.",
     },
+    {
+      key: "checkWrites",
+      label: "Check what a job wrote",
+      type: "boolean",
+      default: true,
+      about: "Whether a report is refused when a file changed in the folders of the job's own files that the job does not name. Read at each lease and at each report.",
+    },
   ],
 };
+
+/** Whether the write-set check is on (§6.2.8): the setting as it stands. The queue is told it, as it is told its limits. */
+export function writesAreChecked(ledger: Ledger): boolean {
+  return readSettings(ledger, [WORKER_SETTINGS]).worker.checkWrites !== false;
+}
 
 export function createTransportRegistry(): TransportRegistry {
   const definitions = new Map<string, TransportDefinition>();

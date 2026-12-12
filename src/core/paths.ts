@@ -154,6 +154,7 @@ export function companyPaths(root: string, company: CompanyConfig): CompanyPaths
     log: at(`${company.paths.state}/foreman.log`),
     server: at(`${company.paths.state}/server.json`),
     prompts: at(`${company.paths.state}/prompts`),
+    watch: at(`${company.paths.state}/watch`),
     instructions: at(company.paths.instructions),
     automation: at(company.paths.automation),
   };

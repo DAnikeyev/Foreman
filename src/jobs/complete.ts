@@ -1,24 +1,28 @@
 // The door every report goes through (§6.2.8), and the end of a job a worker could not do. Nothing is
 // accepted before code has looked at it: the file the worker names must be one the job names, every file
-// the job was to write must be there, not empty and not too large, and what the role's validator says
-// must be right. A refusal names what to fix and leaves the lease to the worker, who reports again.
+// the job was to write must be there, not empty and not too large, what the role's validator says
+// must be right, and nothing else may have changed around those files while the job was held. A
+// refusal names what to fix and leaves the lease to the worker, who reports again.
 //
 // The acceptance is one transaction: the job, its attempt, what the accept steps queue and the event
 // stand or fall together. The job is read again inside it, because the validators took time: a report
 // that arrives after its lease ran out is refused (D48).
 import { readFileSync, statSync } from "node:fs";
-import { fillCommand, inside, Refusal, samePath, toRelative } from "../core/index.ts";
+import { fillCommand, inside, query, Refusal, samePath, toRelative } from "../core/index.ts";
 import type { Ctx } from "../core/index.ts";
-import { attemptTime, changeJob, cut, endAttempt, existing, jobById, momentOf, REASON_CHARS } from "./rows.ts";
+import { attemptStart, attemptTime, changeJob, cut, endAttempt, existing, jobById, momentOf, REASON_CHARS } from "./rows.ts";
 import type { Core } from "./rows.ts";
 import { cancelLeased, doneEvent, endLeases, expireNow, release } from "./transitions.ts";
 import type { AcceptStep, Job, JobResult, Queue, TodoInput, ValidatorRegistry, WrittenText } from "./types.ts";
+import { changedOutside, readWatch, saidOf, skippedOf } from "./watch.ts";
 
 export interface AcceptanceOptions {
   validators?: ValidatorRegistry;
   steps?: AcceptStep[];
   /** The queue's own `openTodo`, in the transaction of the acceptance. */
   openTodo(input: TodoInput): Job;
+  /** Whether the write-set check is on; on unless the caller says otherwise. */
+  checkWrites?: () => boolean;
 }
 
 /** `complete` and `fail`. */
@@ -110,12 +114,33 @@ export function createAcceptance(core: Core, options: AcceptanceOptions): Pick<Q
     return { files, bytes };
   }
 
+  /**
+   * The write-set check (§6.2.8): the folders of the job's files as they stood at its lease and as they
+   * stand now. A file that was written, added or taken away there is the worker's to answer for, unless
+   * the job names it or a job that ran beside this one does. Nothing to compare with: nothing is said.
+   */
+  function outside(job: Job): void {
+    if (options.checkWrites?.() === false) return;
+    const before = readWatch(ctx.paths.watch, job);
+    if (before === undefined) return;
+    const since = attemptStart(ledger, job);
+    const beside: string[][] = [];
+    if (since !== undefined) {
+      // An attempt of another job that was running at any moment since this one started (§6.11).
+      const running = query(ledger, "SELECT DISTINCT jobId FROM job_attempts WHERE jobId != ? AND startedAt <= ? AND (endedAt IS NULL OR endedAt >= ?)", [job.id, momentOf(ctx).at, since]);
+      for (const row of running) beside.push(jobById(ledger, String(row.jobId))?.writes ?? []);
+    }
+    const changed = changedOutside(before, ctx.root, job.writes, skippedOf(ctx), beside);
+    if (changed.length > 0) throw notAccepted(job.id, [saidOf(changed)]);
+  }
+
   async function complete(id: string, file: string): Promise<Job> {
     // 1. What ran out is ended first: a report that arrives after its lease ran out is refused.
     expireNow(core);
     const job = reported(id);
     const accepted = acceptedPath(job, file);
     const { files, bytes } = await checkWritten(job, accepted);
+    outside(job);
 
     // 6. One transaction. A refusal decided inside it is thrown once it has committed, so that what it wrote stays.
     let refusal: Refusal | undefined;
@@ -135,7 +160,7 @@ export function createAcceptance(core: Core, options: AcceptanceOptions): Pick<Q
         return;
       }
       changeJob(ledger, id, { status: "done", doneAt: moment.at, leaseUntil: null, leasedBy: null, error: null });
-      endAttempt(ledger, held, "done", moment.at, attemptTime(ledger, held, moment.at), null);
+      endAttempt(core, held, "done", moment.at, attemptTime(ledger, held, moment.at), null);
       // The accept steps run in this transaction (step 7): what they queue stands or falls with the job.
       const result: JobResult = { file: accepted, bytes, todos: [] };
       const done = existing(ledger, id);

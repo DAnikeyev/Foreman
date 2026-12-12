@@ -151,6 +151,8 @@ export interface QueueOptions {
   acceptSteps?: AcceptStep[];
   /** The limits in force; `DEFAULT_QUEUE_LIMITS` unless given. */
   limits?: () => QueueLimits;
+  /** Whether the write-set check is on at the report (§6.2.8): what the caller reads from the settings, else on. */
+  checkWrites?: () => boolean;
 }
 
 export interface Queue {

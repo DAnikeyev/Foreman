@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { changeSettings, readSettings, recentEvents } from "../../src/core/index.ts";
-import { createBridgeTransport, createTransportRegistry, transportSettings, WORKER_SETTINGS } from "../../src/transports/index.ts";
+import { createBridgeTransport, createTransportRegistry, transportSettings, WORKER_SETTINGS, writesAreChecked } from "../../src/transports/index.ts";
 import type { TransportDefinition } from "../../src/transports/index.ts";
 import { configError } from "../core/helpers/check.ts";
 import { rig, stopped, turns } from "./helpers/rig.ts";
@@ -68,7 +68,7 @@ test("2. the registry: three definitions, get and ids; an id twice and an id of 
   assert.deepEqual(root.ids(), ["bridge", "night"]);
 });
 
-test("27. the sections: transportSettings refuses an unknown transport at a changeSettings, and readSettings gives a stored id that is not registered any more as it is; WORKER_SETTINGS has its three fields with their ranges", (t) => {
+test("27. the sections: transportSettings refuses an unknown transport at a changeSettings, and readSettings gives a stored id that is not registered any more as it is; WORKER_SETTINGS has its four fields with their ranges", (t) => {
   const r = rig(t);
   const { ctx } = r.world;
   const registered = new Set(["bridge", "cli"]);
@@ -103,9 +103,10 @@ test("27. the sections: transportSettings refuses an unknown transport at a chan
       ["maxJobs", "Jobs a sitting", "integer", 1, 100, 5],
       ["maxMinutes", "Minutes a sitting", "integer", 1, 1440, 120],
       ["idleMinutes", "Idle (minutes)", "integer", 1, 1440, 30],
+      ["checkWrites", "Check what a job wrote", "boolean", undefined, undefined, true],
     ],
   );
-  assert.deepEqual(readSettings(ctx.ledger, [WORKER_SETTINGS]).worker, { maxJobs: 5, maxMinutes: 120, idleMinutes: 30 });
+  assert.deepEqual(readSettings(ctx.ledger, [WORKER_SETTINGS]).worker, { maxJobs: 5, maxMinutes: 120, idleMinutes: 30, checkWrites: true });
   for (const [key, value, range] of [
     ["maxJobs", 101, "1 to 100"],
     ["maxJobs", 0, "1 to 100"],
@@ -115,5 +116,10 @@ test("27. the sections: transportSettings refuses an unknown transport at a chan
   ] as const) {
     configError(() => changeSettings(ctx, [WORKER_SETTINGS], "worker", { [key]: value }), `settings worker.${key}: must be a whole number from ${range} (got ${value})`);
   }
-  assert.deepEqual(changeSettings(ctx, [WORKER_SETTINGS], "worker", { maxJobs: 2 }).worker, { maxJobs: 2, maxMinutes: 120, idleMinutes: 30 }, "a field left out stays");
+  // The write-set check is on by default, and is one of two things (§6.2.8): a text that says no is not false.
+  configError(() => changeSettings(ctx, [WORKER_SETTINGS], "worker", { checkWrites: "false" }), 'settings worker.checkWrites: must be true or false (got "false")');
+  assert.deepEqual(changeSettings(ctx, [WORKER_SETTINGS], "worker", { maxJobs: 2 }).worker, { maxJobs: 2, maxMinutes: 120, idleMinutes: 30, checkWrites: true }, "a field left out stays");
+  assert.equal(writesAreChecked(ctx.ledger), true, "and read as it stands");
+  changeSettings(ctx, [WORKER_SETTINGS], "worker", { checkWrites: false });
+  assert.equal(writesAreChecked(ctx.ledger), false);
 });

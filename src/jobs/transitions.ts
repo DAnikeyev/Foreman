@@ -71,7 +71,7 @@ export function release(core: Core, job: Job, reason: string, moment: Moment, ra
     return;
   }
   // How the attempt ended says who ended it: the lease, or a worker that reported (§6.11).
-  endAttempt(ledger, job, ranOut ? "lease-expired" : "failed", end.endedAt, end.wallMs, end.error);
+  endAttempt(core, job, ranOut ? "lease-expired" : "failed", end.endedAt, end.wallMs, end.error);
   const error = `after ${job.attempts} attempt${job.attempts === 1 ? "" : "s"}: ${said}`;
   const cleared = { leaseUntil: null, leasedBy: null };
   if (job.attempts < job.maxAttempts) {
@@ -88,7 +88,7 @@ export function release(core: Core, job: Job, reason: string, moment: Moment, ra
 /** J7 (§6.2.9): a leased job whose cancellation was asked for ends `cancelled`, and its children follow. */
 export function cancelLeased(core: Core, job: Job, at: string, end: AttemptEnd): void {
   const ledger = core.ctx.ledger;
-  endAttempt(ledger, job, "cancelled", end.endedAt, end.wallMs, end.error);
+  endAttempt(core, job, "cancelled", end.endedAt, end.wallMs, end.error);
   changeJob(ledger, job.id, { status: "cancelled", doneAt: at, error: null, leaseUntil: null, leasedBy: null });
   jobEvent(core, job, at, "job.cancelled", `${job.id} cancelled by the operator`, true);
   cascade(core, job, at);

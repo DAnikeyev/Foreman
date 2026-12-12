@@ -52,7 +52,7 @@ From a fresh clone of this repository: build the command line, then run a copy o
    ```
 
    ```json
-   {"ok":true,"settings":{"transport":{"id":"fake-cli"},"queue":{"attempts":3,"leaseMinutes":30,"backoffMinutes":[1,5,15,60],"batchMax":4},"worker":{"maxJobs":5,"maxMinutes":120,"idleMinutes":30}}}
+   {"ok":true,"settings":{"transport":{"id":"fake-cli"},"queue":{"attempts":3,"leaseMinutes":30,"backoffMinutes":[1,5,15,60],"batchMax":4},"worker":{"maxJobs":5,"maxMinutes":120,"idleMinutes":30,"checkWrites":true}}}
    ```
 
 5. Start the console in a process of its own and open the page (add `--quiet` to skip the browser):

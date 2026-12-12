@@ -8,6 +8,7 @@
 import type { Ctx, Ledger, Param, Row } from "../core/index.ts";
 import { execute, iso, query, queryOne, Refusal, tx } from "../core/index.ts";
 import type { Job, JobKind, JobOrigin, JobResult, JobStatus, QueueLimits } from "./types.ts";
+import { dropWatch } from "./watch.ts";
 
 /** A title is cut to this many characters (§6.2.13). */
 export const TITLE_CHARS = 200;
@@ -284,11 +285,12 @@ export function attemptTime(ledger: Ledger, job: Job, endedAt: string): number |
   return startedAt === undefined ? null : Date.parse(endedAt) - Date.parse(startedAt);
 }
 
-/** Ends the attempt that runs (§6.11): when, how long, and how it ended. */
-export function endAttempt(ledger: Ledger, job: Job, outcome: string, endedAt: string, wallMs: number | null, error: string | null): void {
-  execute(ledger, "UPDATE job_attempts SET endedAt = ?, wallMs = ?, outcome = ?, error = ? WHERE jobId = ? AND outcome = 'running'", [
+/** Ends the attempt that runs (§6.11): when, how long, and how it ended. The snapshot of its lease goes with it (§6.2.8). */
+export function endAttempt(core: Core, job: Job, outcome: string, endedAt: string, wallMs: number | null, error: string | null): void {
+  execute(core.ctx.ledger, "UPDATE job_attempts SET endedAt = ?, wallMs = ?, outcome = ?, error = ? WHERE jobId = ? AND outcome = 'running'", [
     endedAt, wallMs, outcome, error, job.id,
   ]);
+  dropWatch(core.ctx.paths.watch, job.id);
 }
 
 /** The kind leased last, for the fairness rule (§6.2.4): in the ledger, so workers in other processes see it. */

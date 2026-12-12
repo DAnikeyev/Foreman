@@ -491,6 +491,10 @@ Nothing is accepted before code has looked at it. In order:
 
 The file of step 2 is the accepted file. The **report** of a job is the first path of `writes`.
 
+**The write-set check** runs between steps 4 and 5, while `worker.checkWrites` is on (§6.23). At every lease, once it has committed, the kernel looks at the folders that hold the files of `writes`, and at what is under them, and keeps what stood there — each file by its size and by the moment it was last written — in `{paths.watch}/{jobId}.json`. A link is not followed, the state folder is left out, and so is a folder named `.git` wherever it is. At the report it looks again: a file that was written, added or taken away there, which the job does not name, refuses the report — `{id} is not accepted: changed while the job was held, outside the files it names: {paths, at most five, sorted} — and {n} more. Put them back as they were, or take away what is new, then report again` (409, and without ` — and {n} more` when all are named) — and the job stays `leased`, as in step 5. Not the job's to answer for: every path of its `writes`, and every path of `writes` of another job whose attempt was running at any moment since this one started. Nothing is said when there is no snapshot to compare with: a job leased while the check was off, a snapshot kept for another attempt, one that cannot be read, or more files around than a snapshot keeps (5000, counted as the look is made). The snapshot goes when the attempt ends, however it ends.
+
+The look is of those folders alone. What changes elsewhere of the root is not looked at, and what a person changes in those folders while a job is held is refused the same way: that is what the setting is for. (D92)
+
 #### 6.2.9 Cancel
 
 - `queued`, `parked`, `failed`, `open`: `cancelled` at once.
@@ -798,7 +802,7 @@ An unknown id: `no timer {id}: the timers are {list or "none"}` (404).
     roles/{roleId}/       a charter, where roles.json says (the guide recommends here)
     reports/{roleId}/     what the roles write
     modules/              company modules, each named in company.json
-    state/                the ledger and its -wal and -shm, foreman.log, server.json, prompts/
+    state/                the ledger and its -wal and -shm, foreman.log, server.json, prompts/, watch/
 ```
 
 `company/state/` is never committed: the example carries a `.gitignore` that says so, and the guide says so.
@@ -1027,7 +1031,7 @@ The charter is a path in the prompt, never its content: its size is the operator
 
 ### 6.7 The report protocol
 
-The report of a job is the first path of its `writes`. When the accepted job is a task, or a tick whose report ends in `.md`, the report protocol runs inside the transaction that accepts it (§6.2.8, step 6). It is roles' accept step, `reportProtocol(handlers, queue)`, given to the queue by the composition root: first the lines that ask for the operator, then the section handlers (§6.9).
+The report of a job is the first path of its `writes`. When the accepted job is a task, or a tick whose report ends in `.md`, the report protocol runs inside the transaction that accepts it (§6.2.8, step 6). It is roles' accept step, `reportProtocol(handlers, queue)`, given to the queue by the composition root: first the lines that ask for the operator, then the section handlers (§6.9). What a job wrote beside its files is not the protocol's to judge: the queue looks at it before the report is accepted at all (§6.2.8, the write-set check), so a report is read only when nothing it did not name changed around it.
 
 **A line that asks for the operator.** A line asks when, after an optional list marker (`-`, `*`, `+`, `1.` or `1)`) and spaces, it says `Needs the operator` in any case, wrapped in an optional bold mark (`**` or `__`), the colon inside the bold or after it: `- **Needs the operator:** fix it` and `- **Needs the operator**: fix it` both ask. The title is the text after the colon, trimmed, without the bold marks that were the label's own or that enclose the title whole; a mark inside stays. An empty title opens nothing.
 
@@ -1696,6 +1700,7 @@ The launcher is `start`, `stop`, and what `status` and `doctor` know about the s
 | `foreman.log` | What `serve` wrote to stdout and stderr when the launcher started it. Each start adds `--- started {iso} by the launcher ---` |
 | `server.json` | Written by `serve` once it is up (§7.13): `{ pid, port, token, startedAt, root, version }`, readable by the user alone — it carries the token. Removed at a graceful stop. The launcher alone reads it |
 | `prompts/` | The prompt files of the headless transport |
+| `watch/` | The snapshots of the write-set check (§6.2.8): one a job that is leased, removed when its attempt ends |
 
 **The port.** `server.port` of the company file, 8787 by default; `0` takes any free port, and then `server.json` and the line of `serve` say which. The port a launcher command asks (`start`, `stop`, `status`, and `doctor`, §6.20) is that of the file; when that is `0`, it is the `port` of `server.json`, which is there while a server runs; when there is no file either, there is nothing to ask: `start` goes on to step 2, `stop` says `running: false`, `status` says `running: false` with `address` null, and `doctor` probes nothing. It is `launcherProbe` that asks for `status` and for `doctor` (§7.13), and says which port it asked; `start` and `stop` ask themselves. So a company with `server.port` 0 never gets a second server from `start`, and a test gives its company that port, so that no test asks a port of the machine (§2.4).
 
@@ -1773,7 +1778,7 @@ Every setting has **one home**. Nothing is read from two places, so nothing can 
 | The automation prompt | `paths.automation` | The operator, by hand | §6.14 |
 | `transport.id` | The ledger, section `transport` | `settings set`, the page | `bridge` |
 | `queue.attempts`, `queue.leaseMinutes`, `queue.backoffMinutes`, `queue.batchMax` | The ledger, section `queue` | The same | `3`, `30`, `[1, 5, 15, 60]`, `4` |
-| `worker.maxJobs`, `worker.maxMinutes`, `worker.idleMinutes` | The ledger, section `worker` | The same | `5`, `120`, `30` |
+| `worker.maxJobs`, `worker.maxMinutes`, `worker.idleMinutes`, `worker.checkWrites` | The ledger, section `worker` | The same | `5`, `120`, `30`, `true` |
 | Whether a timer is on, and its spec | The ledger, table `timers` | `timer set`, `timer on`, `timer off`, the page | The definition's spec, off |
 | A module's settings | The ledger, the module's section | `settings set`, the page | The module's |
 
@@ -1793,6 +1798,7 @@ The sections:
 | `worker` | `maxJobs` | integer | 1 to 100 | `5` |
 | `worker` | `maxMinutes` | integer | 1 to 1440 | `120` |
 | `worker` | `idleMinutes` | integer | 1 to 1440 | `30` |
+| `worker` | `checkWrites` | boolean | true or false | `true` |
 
 The field of a section that is missing from the ledger has its default. The section `queue` belongs to jobs (§7.3); `transport` and `worker` to transports (§7.7). A module adds its own (§6.15). In every list of sections the kernel's come first, in the order of the table (`transport`, `queue`, `worker`), then those of the modules in the order of their registration.
 
@@ -1941,6 +1947,7 @@ export interface CompanyPaths {
   readonly log: string;
   readonly server: string;
   readonly prompts: string;
+  readonly watch: string;
   readonly instructions: string;
   readonly automation: string;
 }
@@ -2309,6 +2316,7 @@ Nothing in `src`. Node built-ins in the tests.
 | `src/jobs/rows.ts` | The SQL of `jobs` and `job_attempts`, the mapping of a row to a `Job`, the listeners of `onChange` |
 | `src/jobs/queue.ts` | `createQueue`: `enqueue`, `get`, `list`, `leaseNext`, `leaseMany`, `lease`, `expire`, `oldestReady` |
 | `src/jobs/complete.ts` | `complete`, `fail`: the checks, the validators, the accepting transaction |
+| `src/jobs/watch.ts` | The write-set check (§6.2.8): the look at the folders of a job's files, the snapshot kept from its lease to its report, and what changed there outside the files the job names |
 | `src/jobs/operator.ts` | `cancel` and its cascade, `park`, `retry`, `openTodo`, `finishTodo`, `cancelRunJobs` |
 | `src/jobs/transitions.ts` | The transitions of §6.2.3 that more than one part of the queue makes, each one way: a lease, the end of an attempt that went wrong, a cancellation asked for or at once, the cascade of a cancelled parent, and the end of the leases that ran out |
 | `src/jobs/registry.ts` | `createValidatorRegistry`, `QUEUE_SETTINGS`, `DEFAULT_QUEUE_LIMITS` |
@@ -2473,6 +2481,8 @@ export interface QueueOptions {
   acceptSteps?: AcceptStep[];
   /** The limits in force; `DEFAULT_QUEUE_LIMITS` unless given. */
   limits?: () => QueueLimits;
+  /** Whether the write-set check is on at the report (§6.2.8): what the caller reads from the settings, else on. */
+  checkWrites?: () => boolean;
 }
 
 export interface Queue {
@@ -2526,6 +2536,8 @@ export const QUEUE_SETTINGS: SettingsSection;
 export function backoffMinutes(limits: QueueLimits, attempts: number): number;
 export function createValidatorRegistry(): ValidatorRegistry;
 export function createQueue(ctx: Ctx, options?: QueueOptions): Queue;
+/** §6.2.8. What stands under the folders, relative to the root: null when the look was given up. `most` is the most files a snapshot keeps. */
+export function look(root: string, folders: readonly string[], skipped?: readonly string[], most?: number): Snapshot | null;
 ```
 
 #### What jobs calls
@@ -3262,6 +3274,8 @@ export const DEFAULT_AUTOMATION_PROMPT: string;
 export function transportSettings(isRegistered: (id: string) => boolean): SettingsSection;
 /** The section "worker" of §6.23. */
 export const WORKER_SETTINGS: SettingsSection;
+/** Whether the write-set check is on (§6.2.8): `worker.checkWrites` as it stands in the ledger. */
+export function writesAreChecked(ledger: Ledger): boolean;
 export function createTransportRegistry(): TransportRegistry;
 export function createBridgeTransport(): TransportDefinition;
 /** Throws ConfigError. */
@@ -4085,7 +4099,7 @@ Every earlier area, because app is the one place that knows them all. What it do
 
 1. `openCtx(root, { clock })`.
 2. The registries: validators, report handlers, steps, hooks, transports (`bridge` first, then `loadTransports`).
-3. The queue, with the validators, the report protocol (`reportProtocol(reportHandlers, queue)`) as its accept step, and its limits read from the settings.
+3. The queue, with the validators, the report protocol (`reportProtocol(reportHandlers, queue)`) as its accept step, its limits read from the settings, and the write-set check told to it from `worker.checkWrites` (§6.2.8).
 4. The timers; the roles; the engine; the worker steps.
 5. The module registry, whose targets are the registries above and the list of the settings sections.
 6. The kernel's modules (`KERNEL_MODULES`), the modules of the options, then the company's modules (the loader, below).
@@ -4374,4 +4388,6 @@ The decisions the design takes, each with the alternative an operator may prefer
 **D90. Does `start` open the page when the server of the company runs already?** Decision: yes. Without `--quiet` the page is opened whenever this company's server answers, at step 1 or at step 3: the operator who runs `start` asks for the console (§6.21). Alternative: opening only after a server was started, which answers `alreadyRunning` without the page that was asked for.
 
 **D91. May one call lease more than one job, and what becomes of the fairness rule in a batch?** Decision: yes, through `leaseMany(options, count)`: up to `count` jobs, at most `queue.batchMax` (§6.23), in one transaction; each lease of the batch takes the job a call of `leaseNext` would take at that moment, so a tick and a task that are both ready alternate in a batch as they do between calls; a batch is all of it or none (§6.2.4). Alternative: the oldest ready jobs whatever their kind, which lets a batch of ticks hold every task back for as long as the batch is worked; or one transaction per job, which leaves a worker holding the jobs of a batch that was half leased.
+
+**D92. Where does code look for what a job wrote outside its files, and what does it do with what it finds?** Decision: in the folders that hold the files the job names, and under them, kept as a snapshot of path, size and moment at the lease and compared at the report; a file changed there that neither the job nor a job beside it names refuses the report and leaves the attempt to the worker; `worker.checkWrites`, on by default, turns it off (§6.2.8). The snapshot is a file of the state folder and not a table, so no ledger of version 1 is changed. Alternative: the whole root, where an edit of the operator's while any job is held refuses that worker's report; or a column of `job_attempts`, which is a migration for a look that nothing else reads; or a finding of health instead of a refusal, which lets the report through and says nothing to the worker who wrote the file.
 
