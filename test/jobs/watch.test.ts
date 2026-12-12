@@ -531,7 +531,10 @@ test("a folder the disk will not open, or a file it will not size: the look is g
     },
   };
   assert.deepEqual(
-    Object.entries(look(root, [FOLDER], [], 5000, unread) ?? {}).map(([path, stamp]) => [path, stamp.size, typeof stamp.hash]),
+    // In the order of the paths: the disk names the files of a folder in the order of its own, and it is not the same on every system.
+    Object.entries(look(root, [FOLDER], [], 5000, unread) ?? {})
+      .map(([path, stamp]) => [path, stamp.size, typeof stamp.hash])
+      .sort((one, other) => (one[0] < other[0] ? -1 : one[0] > other[0] ? 1 : 0)),
     [[`${FOLDER}/a.md`, statSync(join(root, ...`${FOLDER}/a.md`.split("/"))).size, "string"], [`${FOLDER}/inner/b.md`, statSync(join(root, ...`${FOLDER}/inner/b.md`.split("/"))).size, "undefined"]],
   );
   // A folder that is not there holds nothing still: a job may make it.
