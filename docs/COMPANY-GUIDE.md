@@ -157,6 +157,40 @@ While the console runs, a sweep every 30 seconds ends the leases that ran out an
 
 Every attempt of a job is one row: which worker took it, when it started, how long it took, how it ended. `foreman usage` sums the last days by role, by worker and by day — the characters of a prompt counted once per attempt, the wall time of the attempts that ended — and `--job {id}` gives one job's rows alone. `foreman events` lists the newest lines of the event log, one per change, and a job's or a run's drawer shows its own. Nothing is ever removed from the log in version 0.
 
+## Measuring token use
+
+Foreman counts what it can see: the characters of a prompt, the wall time of each attempt, and how it ended. The model's tokens are not among them, and nothing in the process can put them there — it never calls a model, so no token passes through it. What follows says who can count them, for each of the two kinds of worker.
+
+**What any script can measure.** The size of a prompt in characters, and from it an estimate of tokens — roughly four characters to a token in English, and not that in another language or in code. The wall time, the exit code, and the last lines of what a worker program wrote. An estimate from characters is wrong in the way that costs most: it cannot see which of the input the model reads again from its cache — the part it was already given in the same session, which is charged at a fraction of the price. In the example of the Codex documentation 24,448 of 24,763 input tokens were such reads, and Claude Code's documentation says that history read again goes at the cached rate. A count that treats every character alike says nothing of the cost.
+
+**What only the worker can report.** The tokens the model counted: input, output, among the input those read from the cache, and the reasoning tokens where there are any. Claude Code prints a cost in money as well — an estimate it computes at list price, unless an administrator gave it other prices. Three agents print the tokens when they are given one prompt and end:
+
+| Agent | One prompt, then end | Where the tokens are |
+|---|---|---|
+| Codex | `codex exec --json` | One JSON line per event; the event that ends a turn, `turn.completed`, carries `usage`: `input_tokens`, `cached_input_tokens`, `output_tokens`, `reasoning_output_tokens`. No cost in money |
+| Claude Code | `claude -p "{prompt}" --output-format json` | The result holds `total_cost_usd` and a cost per model, and its usage among the metadata: the token counts are named on the page the headless documentation links for them — input, output, and among the input those read from the cache and those written to it. The costs are client-side estimates, its documentation says, which may differ from the bill |
+| Gemini CLI | `gemini -p "{prompt}" --output-format json` | Three fields: `response`, `stats` — the tokens and the latency — and `error` when it failed; with `--output-format stream-json` the last event holds the totals per model. No cost in money |
+
+Read on 2026-12-12: [Codex, non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode); [Claude Code, headless](https://code.claude.com/docs/en/headless), [the token counts of its result](https://code.claude.com/docs/en/agent-sdk/cost-tracking) and [its costs](https://code.claude.com/docs/en/costs); [Gemini CLI, headless](https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/headless.md). The names are each agent's own and change between its versions: a script that reads them is one to look at again when the agent changes.
+
+**For a worker Foreman starts.** The program of `transports.json` runs once for a job, and what it writes goes to the transport's tail: the last 20 lines, a thousand characters each — kept to say why a child failed and how the last one ended, not as a record. The result of an agent is one long line, so the tail keeps its beginning alone. A usage therefore has to be written to a file of its own: a wrapper that runs the agent with the flags above, reads its result, and writes a small JSON file. It is a file the prompt does not name, which the rule of every prompt forbids — and nothing today enforces that rule — so it is a stopgap until `--usage` below exists, and nothing in the kernel reads it.
+
+**For a session run by hand.** With `bridge` in force a session is an agent somebody started, and Foreman knows of it only what its own commands say — a lease taken, a report given — and nothing of the tokens. What there is: what the agent shows of its own usage (`/usage` in Claude Code); the files it keeps of its sessions — Claude Code a transcript as `.jsonl`, Codex a rollout file unless it was started with `--ephemeral`; and the usage page of whoever bills, which is the only authority on what was charged.
+
+**A recommendation: let `tick done` take a usage the worker reports.** Yes — as numbers the worker gives, which the ledger keeps apart from what it measured:
+
+```sh
+foreman tick done {job} --ok {file} --usage '{"model":"…","inputTokens":12000,"cachedTokens":9000,"outputTokens":800,"reasoningTokens":0,"costUsd":0.04}'
+```
+
+`--usage` would take the JSON itself, or the path of a file that holds it — a long JSON is easier left in a file than quoted on a command line.
+
+- **Why.** The process never calls a model, so a report is the only road by which a token reaches the ledger. An estimate from characters cannot see what was read from the cache, which is most of a long session. A number kept as reported is honest; an estimate kept as a count would not be.
+- **What code would do with it.** Check the shape — whole numbers, none negative, a model that is a text — and nothing more: whether it is true is the worker's to answer for, as the report is. The row of the attempt would carry it beside the characters and the wall time, and `foreman usage` and the Usage card would sum what was measured and what was reported on separate lines, and never add one to the other.
+- **Why no more than that.** A usage nobody reports is no error: a worker that says nothing loses nothing.
+
+Nothing of it is built today: `tick done` takes a report or a reason, and nothing else.
+
 ## Timers and schedules
 
 A timer has a schedule of one of four kinds, and it fires at most once per moment — across a restart, two processes, a clock that jumps (§6.4.3). Every timer starts **off**: nothing runs by itself until you turn it on.
