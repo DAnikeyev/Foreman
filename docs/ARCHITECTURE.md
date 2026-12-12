@@ -62,7 +62,7 @@ Each row names something version 0 must never contain, and what it does instead.
 
 ### 1.4 Not in version 0
 
-Not built in version 0: fan-out shards, direct model API and idle-time transports, write-set checks, approval tiers, secrets, keeper, slots, journal, mailbox, planning bridge.
+Not built in version 0: fan-out shards, direct model API and idle-time transports, approval tiers, secrets, keeper, slots, journal, mailbox, planning bridge.
 
 ## 2. Rules of the codebase
 
@@ -491,7 +491,7 @@ Nothing is accepted before code has looked at it. In order:
 
 The file of step 2 is the accepted file. The **report** of a job is the first path of `writes`.
 
-**The write-set check** runs between steps 4 and 5, while `worker.checkWrites` is on (§6.23). At every lease, once it has committed, the kernel looks at the folders that hold the files of `writes`, and at what is under them, and keeps what stood there — each file by its size and by the moment it was last written — in `{paths.watch}/{jobId}.json`. A link is not followed, the state folder is left out, and so is a folder named `.git` wherever it is. At the report it looks again: a file that was written, added or taken away there, which the job does not name, refuses the report — `{id} is not accepted: changed while the job was held, outside the files it names: {paths, at most five, sorted} — and {n} more. Put them back as they were, or take away what is new, then report again` (409, and without ` — and {n} more` when all are named) — and the job stays `leased`, as in step 5. Not the job's to answer for: every path of its `writes`, and every path of `writes` of another job whose attempt was running at any moment since this one started. Nothing is said when there is no snapshot to compare with: a job leased while the check was off, a snapshot kept for another attempt, one that cannot be read, or more files around than a snapshot keeps (5000, counted as the look is made). The snapshot goes when the attempt ends, however it ends.
+**The write-set check** runs once steps 2 to 5 have found nothing, and before the transaction of step 6, while `worker.checkWrites` is on (§6.23). At every lease, once it has committed, the kernel looks at the folders that hold the files of `writes`, and at what is under them, and keeps what stood there — each file by its size and by the moment it was last written — in `{paths.watch}/{jobId}.json`. A link is not followed, and a folder that is one is judged by where the disk says it leads (§7.1). The state folder is left out — a job whose file is in it is held to nothing — and so is `.git` wherever it is, a folder or the file of a worktree. A job whose file is at the root of the company has the whole root around it, less those two: whatever changes anywhere else while it is held refuses its report. At the report it looks again: a file that was written, added or taken away there, which the job does not name, refuses the report — `{id} is not accepted: changed while the job was held, outside the files it names: {paths, at most five, sorted} — and {n} more. Put them back as they were, or take away what is new, then report again` (409, and without ` — and {n} more` when all are named) — and the job stays `leased`, as in step 5. Not the job's to answer for: every path of its `writes`, and every path of `writes` of another job whose attempt was running at any moment since this one started. Nothing is said when there is no snapshot to compare with: a job leased while the check was off, a snapshot kept for another attempt, one that cannot be read, more files around than a snapshot keeps (5000, counted as the look is made), or a look the disk would not let finish — a folder not to be opened, a file not to be sized, a folder of the job's files that leads out of the root. A look is never kept in part: a part would refuse a report for files that never moved. The snapshot goes once the end of its attempt has stood in the ledger, however it ends: a report that an accept step refuses leaves it, and the next report is held to the check still.
 
 The look is of those folders alone. What changes elsewhere of the root is not looked at, and what a person changes in those folders while a job is held is refused the same way: that is what the setting is for. (D92)
 
@@ -1700,7 +1700,7 @@ The launcher is `start`, `stop`, and what `status` and `doctor` know about the s
 | `foreman.log` | What `serve` wrote to stdout and stderr when the launcher started it. Each start adds `--- started {iso} by the launcher ---` |
 | `server.json` | Written by `serve` once it is up (§7.13): `{ pid, port, token, startedAt, root, version }`, readable by the user alone — it carries the token. Removed at a graceful stop. The launcher alone reads it |
 | `prompts/` | The prompt files of the headless transport |
-| `watch/` | The snapshots of the write-set check (§6.2.8): one a job that is leased, removed when its attempt ends |
+| `watch/` | The snapshots of the write-set check (§6.2.8): one a job that is leased, removed once the end of its attempt stands in the ledger |
 
 **The port.** `server.port` of the company file, 8787 by default; `0` takes any free port, and then `server.json` and the line of `serve` say which. The port a launcher command asks (`start`, `stop`, `status`, and `doctor`, §6.20) is that of the file; when that is `0`, it is the `port` of `server.json`, which is there while a server runs; when there is no file either, there is nothing to ask: `start` goes on to step 2, `stop` says `running: false`, `status` says `running: false` with `address` null, and `doctor` probes nothing. It is `launcherProbe` that asks for `status` and for `doctor` (§7.13), and says which port it asked; `start` and `stop` ask themselves. So a company with `server.port` 0 never gets a second server from `start`, and a test gives its company that port, so that no test asks a port of the machine (§2.4).
 
@@ -2313,7 +2313,7 @@ Nothing in `src`. Node built-ins in the tests.
 | File | What it holds |
 |---|---|
 | `src/jobs/types.ts` | The declarations below |
-| `src/jobs/rows.ts` | The SQL of `jobs` and `job_attempts`, the mapping of a row to a `Job`, the listeners of `onChange` |
+| `src/jobs/rows.ts` | The SQL of `jobs` and `job_attempts`, the mapping of a row to a `Job`, the listeners of `onChange`, and what a change leaves for once it has committed (`Core.after`) |
 | `src/jobs/queue.ts` | `createQueue`: `enqueue`, `get`, `list`, `leaseNext`, `leaseMany`, `lease`, `expire`, `oldestReady` |
 | `src/jobs/complete.ts` | `complete`, `fail`: the checks, the validators, the accepting transaction |
 | `src/jobs/watch.ts` | The write-set check (§6.2.8): the look at the folders of a job's files, the snapshot kept from its lease to its report, and what changed there outside the files the job names |
@@ -2536,8 +2536,10 @@ export const QUEUE_SETTINGS: SettingsSection;
 export function backoffMinutes(limits: QueueLimits, attempts: number): number;
 export function createValidatorRegistry(): ValidatorRegistry;
 export function createQueue(ctx: Ctx, options?: QueueOptions): Queue;
-/** §6.2.8. What stands under the folders, relative to the root: null when the look was given up. `most` is the most files a snapshot keeps. */
-export function look(root: string, folders: readonly string[], skipped?: readonly string[], most?: number): Snapshot | null;
+/** §6.2.8. What stands under the folders, relative to the root: null when the look was given up. `skipped` are the paths and the names left out, `most` the most files a snapshot keeps, and `ask` the disk, which a test stands in for. */
+export function look(root: string, folders: readonly string[], skipped?: readonly string[], most?: number, ask?: LookDisk): Snapshot | null;
+/** §6.2.8. What changed under the folders of `writes` since `before`, outside `writes` and the files of the jobs `beside`; nothing when the look is given up. */
+export function changedOutside(before: Snapshot, root: string, writes: readonly string[], skipped: readonly string[], beside?: readonly (readonly string[])[], most?: number): string[];
 ```
 
 #### What jobs calls

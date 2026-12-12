@@ -107,13 +107,16 @@ export function createQueue(ctx: Ctx, options?: QueueOptions): Queue {
     };
   };
 
-  const core: Core = { ctx, limits, commit: signals.commit, wrote: signals.wrote };
+  const core: Core = { ctx, limits, commit: signals.commit, wrote: signals.wrote, after: signals.after };
   const operator = createOperator(core);
   const acceptance = createAcceptance(core, { validators: options?.validators, steps: options?.acceptSteps, openTodo: operator.openTodo, checkWrites: options?.checkWrites });
 
-  /** After a lease has committed (§6.2.8): what stands around the files of each job taken, for the check at its report. Read after the lease and never inside it: the ledger is not held while the disk is looked at. */
-  const watch = (jobs: readonly Job[]): void => {
-    if (options?.checkWrites?.() === false) return;
+  /** Whether the write-set check is on (§6.2.8): what the caller reads, else on. */
+  const watched = (): boolean => options?.checkWrites?.() !== false;
+
+  /** After a lease has committed (§6.2.8): what stands around the files of each job taken, for the check at its report. The disk is looked at only after the lease, and never holds the ledger. */
+  const watch = (on: boolean, jobs: readonly Job[]): void => {
+    if (!on) return;
     for (const job of jobs) {
       const files = look(ctx.root, foldersOf(job.writes), skippedOf(ctx));
       if (files !== null) keepWatch(ctx.paths.watch, job, files);
@@ -266,7 +269,9 @@ export function createQueue(ctx: Ctx, options?: QueueOptions): Queue {
     if (!Number.isInteger(count) || count < 1 || count > most) {
       throw new Refusal(400, `one call leases 1 to ${most} jobs (queue.batchMax): this one asked for ${count}`);
     }
-    const taken = core.commit(() => {
+    // Whether the write-set check is on is read before anything is leased, inside the transaction: a stored value that is wrong leases nothing, as a wrong limit leases nothing.
+    const { leased, on } = core.commit(() => {
+      const on = watched();
       const moment = momentOf(ctx);
       // 1. What ran out is ended first.
       endLeases(core, moment);
@@ -276,10 +281,10 @@ export function createQueue(ctx: Ctx, options?: QueueOptions): Queue {
         if (chosen === undefined) break;
         leased.push(leaseRow(core, chosen, worker, moment));
       }
-      return leased;
+      return { leased, on };
     });
-    watch(taken);
-    return taken;
+    watch(on, leased);
+    return leased;
   }
 
   function leaseNext(options: LeaseOptions): Job | null {
@@ -290,14 +295,15 @@ export function createQueue(ctx: Ctx, options?: QueueOptions): Queue {
     const name = workerName(worker);
     // A change of its own: what it ended stays ended when this call is refused after it, as its message says.
     expireNow(core);
-    const leased = core.commit(() => {
+    const { leased, on } = core.commit(() => {
+      const on = watched();
       const moment = momentOf(ctx);
       const job = existing(ledger, id);
       const why = notReady(job, moment.at);
       if (why !== null) throw new Refusal(409, `${id} cannot be leased now: ${why}`);
-      return leaseRow(core, job, name, moment);
+      return { leased: leaseRow(core, job, name, moment), on };
     });
-    watch([leased]);
+    watch(on, [leased]);
     return leased;
   }
 

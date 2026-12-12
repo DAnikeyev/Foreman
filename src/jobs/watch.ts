@@ -4,14 +4,14 @@
 // nothing else of the root is looked at, so what a person changes elsewhere while a job is held is no
 // fault of the worker's.
 //
-// A snapshot is a file of the state folder, one a job: written after its lease, removed when its
-// attempt ends, and read by nothing but the report of that job. A job without one is not held to the
-// check — one leased before this was built, one whose files could not be looked at, or one around
-// which there is more than a snapshot keeps.
+// A snapshot is a file of the state folder, one a job: written after its lease, removed once the end of
+// its attempt has stood in the ledger, and read by nothing but the report of that job. A job without
+// one is not held to the check — one leased before this was built, one around whose files the disk
+// would not say, or one around which there is more than a snapshot keeps.
 import { mkdirSync, opendirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { Dir } from "node:fs";
 import { dirname, join, sep } from "node:path";
-import { isRecord, readJsonFile, samePath, toRelative } from "../core/index.ts";
+import { inside, isRecord, readJsonFile, samePath, toRelative } from "../core/index.ts";
 import type { Ctx } from "../core/index.ts";
 import type { Job } from "./types.ts";
 
@@ -34,54 +34,77 @@ export function foldersOf(writes: readonly string[]): string[] {
   return [...new Set(writes.map((path) => dirname(path).split(sep).join("/")))];
 }
 
-/** The look was given up: there is more than a snapshot keeps, or the disk would not say. */
+/** What the look asks of the disk. A test stands in for a disk that will not say. */
+export interface LookDisk {
+  /** Opens a folder to read what stands in it; throws when it is not there or not to be opened. */
+  open(folder: string): Dir;
+  /** What stands at a file. Throws when it is not to be looked at. */
+  stamp(file: string): Stamp;
+}
+
+const disk: LookDisk = {
+  open: (folder) => opendirSync(folder),
+  stamp: (file) => statSync(file),
+};
+
+/** The look was given up: there is more than a snapshot keeps. */
 const GIVEN_UP: unique symbol = Symbol("given up");
 
-const under = (root: string, path: string): string => join(root, ...path.split("/"));
+/** Whether the disk said that nothing of a folder stands — it is not there, or a file is where it should be — so that a job may still make it. */
+const notThere = (error: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException | null)?.code ?? "");
+
 /** The path of a file in a folder: at the root it is the name alone. */
 const inFolder = (folder: string, name: string): string => (folder === "." ? name : `${folder}/${name}`);
 
 /**
- * What stands under the folders, relative to the root; null when the look was given up. A folder that
- * is not there holds nothing. A folder is left out when a path of `skipped` is its path, or when a
- * name of it — one with no slash — is its name; a link is never followed.
+ * Whether a folder is left out of the look: it is a path of `skipped` or lies under one. An entry of
+ * `skipped` with no slash is a name, and a folder is left out when it or a folder above it has it.
  */
-export function look(root: string, folders: readonly string[], skipped: readonly string[] = [], most: number = MOST_STAMPED): Snapshot | null {
+function leftOut(skipped: readonly string[], folder: string): boolean {
+  const parts = folder.split("/");
+  return skipped.some((one) => {
+    const names = one.split("/");
+    if (names.length === 1) return parts.some((part) => samePath(names[0] ?? "", part));
+    return names.length <= parts.length && names.every((name, index) => samePath(name, parts[index] ?? ""));
+  });
+}
+
+/** A name of `skipped`, as one is met in a folder: a folder or a file, for `.git` is a folder in a repository and a file in a worktree. */
+const namedIn = (skipped: readonly string[], name: string): boolean => skipped.some((one) => !one.includes("/") && samePath(one, name));
+
+/**
+ * What stands under the folders, relative to the root; null when the look was given up. A folder that
+ * is not there holds nothing. A folder is left out when it is a path of `skipped`, lies under one, or
+ * is named as one of them that is a name, and so is one met below. A link is never followed, and a
+ * folder the disk says is not inside the root ends the look.
+ */
+export function look(root: string, folders: readonly string[], skipped: readonly string[] = [], most: number = MOST_STAMPED, ask: LookDisk = disk): Snapshot | null {
   const files: Snapshot = {};
   let count = 0;
-  const walk = (folder: string): void => {
+  /** The folders looked at already, as the disk names them: one named twice is looked at once. */
+  const seen = new Set<string>();
+  const walk = (real: string, named: string): void => {
     let dir: Dir;
     try {
-      dir = opendirSync(under(root, folder));
-    } catch {
-      // Not there, or not to be opened: nothing of it is kept.
-      return;
+      dir = ask.open(real);
+    } catch (error) {
+      if (notThere(error)) return;
+      throw error;
     }
     try {
       for (;;) {
-        let entry: ReturnType<Dir["readSync"]>;
-        try {
-          entry = dir.readSync();
-        } catch {
-          // The disk stopped saying: the look is given up rather than kept in part.
-          throw GIVEN_UP;
-        }
+        const entry = dir.readSync();
         if (entry === null) break;
-        const path = inFolder(folder, entry.name);
+        const path = inFolder(named, entry.name);
         // A link is not a file of the folder, and where it leads is not looked into.
-        if (entry.isSymbolicLink()) continue;
+        if (entry.isSymbolicLink() || namedIn(skipped, entry.name)) continue;
         if (entry.isDirectory()) {
-          if (skipped.some((one) => (one.includes("/") ? samePath(one, path) : one === entry.name))) continue;
-          walk(path);
+          if (skipped.some((one) => one.includes("/") && samePath(one, path))) continue;
+          walk(join(real, entry.name), path);
         } else if (entry.isFile()) {
           count += 1;
           if (count > most) throw GIVEN_UP;
-          try {
-            const stat = statSync(under(root, path));
-            files[path] = { size: stat.size, mtimeMs: stat.mtimeMs };
-          } catch {
-            // It went away as it was looked at: nothing stands there.
-          }
+          files[path] = ask.stamp(join(real, entry.name));
         }
       }
     } finally {
@@ -89,10 +112,17 @@ export function look(root: string, folders: readonly string[], skipped: readonly
     }
   };
   try {
-    for (const folder of folders) walk(folder);
-  } catch (error) {
-    if (error !== GIVEN_UP) throw error;
-    // Nothing is kept, and the job is not held to the check.
+    for (const folder of folders) {
+      if (leftOut(skipped, folder)) continue;
+      // Judged as the disk says the folder leads (§7.1): what is looked at is where it really is.
+      const real = inside(root, folder);
+      if (seen.has(real)) continue;
+      seen.add(real);
+      walk(real, folder);
+    }
+  } catch {
+    // The disk would not say, or there is more than a snapshot keeps. Nothing is kept, and never a
+    // part: a part would refuse a report for files that never moved.
     return null;
   }
   return files;
@@ -148,8 +178,8 @@ export function dropWatch(watch: string, job: string): void {
  * outside the files the job names and those the jobs beside it name. Paths relative to the root, sorted.
  * When there is more around the files now than a snapshot keeps, nothing is said.
  */
-export function changedOutside(before: Snapshot, root: string, writes: readonly string[], skipped: readonly string[], beside: readonly (readonly string[])[] = []): string[] {
-  const after = look(root, foldersOf(writes), skipped);
+export function changedOutside(before: Snapshot, root: string, writes: readonly string[], skipped: readonly string[], beside: readonly (readonly string[])[] = [], most: number = MOST_STAMPED): string[] {
+  const after = look(root, foldersOf(writes), skipped, most);
   if (after === null) return [];
   const named = [...writes, ...beside.flat()];
   const changed = new Set<string>();

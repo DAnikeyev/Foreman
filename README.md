@@ -8,7 +8,7 @@ A company is a folder: a `company.json`, a `roles.json` with a charter per role,
 
 Version 0, pre-release. It works: the queue with leases, backoff and validators; roles with charters and schedules; bounded prompts; the report protocol; timers (interval, daily, weekly, one-shot) with a never-fires-twice rule; run pipelines whose stages are `job`, `step` or an `operator` gate; a bridge for workers that come to the queue and headless transports that Foreman starts; health findings and `foreman doctor`; the local web console; a module registry; the command line; an example company that runs with no model and no network.
 
-Not in version 0: fan-out shards, direct model API and idle-time transports, write-set checks, approval tiers, secrets, keeper, slots, journal, mailbox, planning bridge. The package is not on npm yet: install it from a clone (below).
+Not in version 0: fan-out shards, direct model API and idle-time transports, approval tiers, secrets, keeper, slots, journal, mailbox, planning bridge. The package is not on npm yet: install it from a clone (below).
 
 ## Quick start
 

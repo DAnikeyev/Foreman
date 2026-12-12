@@ -50,10 +50,12 @@ export interface Core {
   commit<T>(change: () => T): T;
   /** Says that the change wrote the event `eventId`. The listeners are told of it when the change has committed. */
   wrote(eventId: number): void;
+  /** Leaves something to be done once the change has committed, in the change. A change that is undone leaves nothing done. */
+  after(done: () => void): void;
 }
 
-/** The door of `onChange` with the two things a part of the queue calls: `commit` and `wrote` of `Core`. */
-export type Signals = Pick<Core, "commit" | "wrote"> & {
+/** The door of `onChange` with the three things a part of the queue calls: `commit`, `wrote` and `after` of `Core`. */
+export type Signals = Pick<Core, "commit" | "wrote" | "after"> & {
   /** `onChange`. Returns what removes the listener. */
   listen(listener: () => void): () => void;
 };
@@ -108,17 +110,43 @@ export function createSignals(ledger: Ledger): Signals {
     queueMicrotask(look);
   };
 
+  /** What the changes that are open leave for when they have committed. */
+  const later: (() => void)[] = [];
+
+  /** Does what was left, once no transaction is open: it is committed then, or it is undone. A transaction of a caller is waited for as a listener is. */
+  const doLater = (): void => {
+    const started = performance.now();
+    const look = (): void => {
+      if (!ledger.isOpen || later.length === 0) return;
+      if (ledger.db.isTransaction) {
+        if (performance.now() - started < PATIENCE_MS) setImmediate(look);
+        return;
+      }
+      for (const one of later.splice(0)) {
+        try {
+          one();
+        } catch (error) {
+          // The change is committed, and what it left is no change: what fails is said, and nothing is made to look refused.
+          process.stderr.write(`what a change of the queue left for after it failed: ${error instanceof Error ? error.message : String(error)}\n`);
+        }
+      }
+    };
+    look();
+  };
+
   return {
     commit<T>(change: () => T): T {
       const before = newest;
+      const mark = later.length;
       open += 1;
       let value: T;
       try {
         value = tx(ledger, change);
       } catch (error) {
         open -= 1;
-        // Undone: nothing it wrote is there, and what an outer change wrote before it stays to be told.
+        // Undone: nothing it wrote is there, what it left is not done, and what an outer change wrote before it stays to be told.
         newest = before;
+        later.length = mark;
         throw error;
       }
       open -= 1;
@@ -126,11 +154,16 @@ export function createSignals(ledger: Ledger): Signals {
       const eventId = newest;
       newest = 0;
       if (eventId !== 0) tellWhenCommitted(eventId);
+      if (later.length > 0) doLater();
       return value;
     },
     wrote(eventId) {
       newest = eventId;
       if (open === 0) tellWhenCommitted(eventId);
+    },
+    after(done) {
+      later.push(done);
+      if (open === 0) doLater();
     },
     listen(listener) {
       listeners.add(listener);
@@ -285,12 +318,15 @@ export function attemptTime(ledger: Ledger, job: Job, endedAt: string): number |
   return startedAt === undefined ? null : Date.parse(endedAt) - Date.parse(startedAt);
 }
 
-/** Ends the attempt that runs (§6.11): when, how long, and how it ended. The snapshot of its lease goes with it (§6.2.8). */
+/** Ends the attempt that runs (§6.11): when, how long, and how it ended. In the caller's transaction. */
 export function endAttempt(core: Core, job: Job, outcome: string, endedAt: string, wallMs: number | null, error: string | null): void {
   execute(core.ctx.ledger, "UPDATE job_attempts SET endedAt = ?, wallMs = ?, outcome = ?, error = ? WHERE jobId = ? AND outcome = 'running'", [
     endedAt, wallMs, outcome, error, job.id,
   ]);
-  dropWatch(core.ctx.paths.watch, job.id);
+  // The snapshot of its lease goes once this end has stood in the ledger (§6.2.8): a change that is undone ends no attempt, and the report of the job is held to the snapshot still.
+  core.after(() => {
+    if (attemptStart(core.ctx.ledger, job) === undefined) dropWatch(core.ctx.paths.watch, job.id);
+  });
 }
 
 /** The kind leased last, for the fairness rule (§6.2.4): in the ledger, so workers in other processes see it. */

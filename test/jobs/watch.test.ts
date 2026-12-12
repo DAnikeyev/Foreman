@@ -3,11 +3,13 @@
 // beside it names, refuses the report by name and leaves the attempt to the worker. The check is
 // `worker.checkWrites`, on unless the setting says otherwise (§6.23).
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, opendirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import type { Dir } from "node:fs";
 import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
 import { test } from "node:test";
-import { changeSettings } from "../../src/core/index.ts";
-import { createQueue, look } from "../../src/jobs/index.ts";
+import { changeSettings, ConfigError, Refusal } from "../../src/core/index.ts";
+import { changedOutside, createQueue, look } from "../../src/jobs/index.ts";
 import type { Job } from "../../src/jobs/index.ts";
 import { WORKER_SETTINGS, writesAreChecked } from "../../src/transports/index.ts";
 import { refusal } from "../core/helpers/check.ts";
@@ -288,4 +290,154 @@ test("a lease by its id is watched as a lease of the queue is", async (t) => {
   r.write(job);
   put(r, `${FOLDER}/notes.md`);
   await refused(() => r.queue.complete(job.id, job.writes[0]), 409, refusedBecause(job, `${FOLDER}/notes.md`));
+});
+
+test("a report refused by an accept step keeps its snapshot: the attempt did not end, and the next report is held to the check still", async (t) => {
+  let broken = true;
+  const r = rig(t, {
+    queue: {
+      acceptSteps: [
+        () => {
+          if (broken) throw new Refusal(409, 'section "Follow-ups": the line names no role');
+        },
+      ],
+    },
+  });
+  const job = r.task();
+  r.queue.leaseNext({ worker: "ann" });
+  r.write(job);
+  await refused(() => r.queue.complete(job.id, job.writes[0]), 409, 'section "Follow-ups": the line names no role');
+  assert.deepEqual([r.queue.get(job.id)?.status, r.attempts().map((row) => row.outcome)], ["leased", ["running"]]);
+  assert.ok(kept(r, job.id), "the snapshot stays: that report undid the end of the attempt with the rest");
+
+  // The step mended, a file added since the lease is what refuses the report; gone, the report goes through.
+  broken = false;
+  put(r, `${FOLDER}/notes.md`);
+  await refused(() => r.queue.complete(job.id, job.writes[0]), 409, refusedBecause(job, `${FOLDER}/notes.md`));
+  take(join(r.world.root, ...`${FOLDER}/notes.md`.split("/")));
+  assert.equal((await r.queue.complete(job.id, job.writes[0])).status, "done");
+  assert.equal(kept(r, job.id), undefined, "and the snapshot goes once that end stands");
+});
+
+test("a batch is watched as a lease is: a snapshot for every job of it, and the second held to the check at its report", async (t) => {
+  const r = rig(t);
+  const first = r.task();
+  const second = r.task();
+  const taken = r.queue.leaseMany({ worker: "ann" }, 2);
+  assert.deepEqual(taken.map((job) => job.id), [first.id, second.id]);
+  assert.deepEqual(taken.map((job) => JSON.parse(kept(r, job.id) ?? "{}").attempt), [1, 1]);
+  r.write(first);
+  r.write(second);
+  put(r, `${FOLDER}/notes.md`);
+  await refused(() => r.queue.complete(second.id, second.writes[0]), 409, refusedBecause(second, `${FOLDER}/notes.md`));
+  take(join(r.world.root, ...`${FOLDER}/notes.md`.split("/")));
+  assert.equal((await r.queue.complete(second.id, second.writes[0])).status, "done");
+  assert.equal((await r.queue.complete(first.id, first.writes[0])).status, "done");
+});
+
+test("a job beside it whose attempt ended between this one's lease and its report: its files are not this one's to answer for", async (t) => {
+  const r = rig(t);
+  const mine = r.task();
+  const hers = r.task();
+  assert.equal(r.queue.leaseNext({ worker: "ann" })?.id, mine.id);
+  assert.equal(r.queue.leaseNext({ worker: "ben" })?.id, hers.id);
+  // Hers ends while mine is held. Her report stood nowhere when the snapshot of mine was kept.
+  r.write(hers);
+  assert.equal((await r.queue.complete(hers.id, hers.writes[0])).status, "done");
+  r.write(mine);
+  assert.equal((await r.queue.complete(mine.id, mine.writes[0])).status, "done");
+});
+
+test("more around the files at the report than a snapshot keeps: nothing is compared, nothing is said", (t) => {
+  const r = rig(t);
+  const root = r.world.root;
+  put(r, `${FOLDER}/b.md`);
+  put(r, `${FOLDER}/c.md`);
+  const before = look(root, [FOLDER], [], 2);
+  assert.equal(Object.keys(before ?? {}).length, 2, "as many as the most is kept at the lease");
+  put(r, `${FOLDER}/a.md`);
+  // One more than the most: the look at the report is given up, where a file added would be refused.
+  assert.deepEqual(changedOutside(before ?? {}, root, [`${FOLDER}/b.md`], [], [], 2), []);
+  assert.deepEqual(changedOutside(before ?? {}, root, [`${FOLDER}/b.md`], [], [], 5000), [`${FOLDER}/a.md`]);
+});
+
+test("a job whose file is in the state folder: that folder is the kernel's, and the look leaves it out", async (t) => {
+  const r = rig(t);
+  const state = r.world.ctx.company.paths.state;
+  const job = r.task({ writes: [{ path: `${state}/by-hand.md`, shape: "Notes" }] });
+  r.queue.leaseNext({ worker: "ann" });
+  assert.deepEqual(JSON.parse(kept(r, job.id) ?? "{}").files, {}, "nothing of it is kept, the ledger and the snapshot itself with the rest");
+  put(r, `${state}/by-hand.md`, "By hand.\n");
+  assert.equal((await r.queue.complete(job.id, `${state}/by-hand.md`)).status, "done");
+});
+
+test("a folder of a job's files that is a link out of the root: where it leads is not looked into, the look is given up, and nothing is kept at the lease", (t) => {
+  const r = rig(t);
+  const far = mkdtempSync(join(tmpdir(), "foreman-far-"));
+  t.after(() => rmSync(far, { recursive: true, force: true }));
+  writeFileSync(join(far, "far.md"), "Far.\n");
+  const link = join(r.world.root, ...FOLDER.split("/"));
+  mkdirSync(dirname(link), { recursive: true });
+  symlinkSync(far, link, process.platform === "win32" ? "junction" : "dir");
+  assert.equal(look(r.world.root, [FOLDER]), null);
+  const job = r.task();
+  r.queue.leaseNext({ worker: "ann" });
+  assert.equal(kept(r, job.id), undefined);
+});
+
+test("a folder the disk will not open, or a file it will not size: the look is given up, and never kept in part", (t) => {
+  const r = rig(t);
+  const root = r.world.root;
+  put(r, `${FOLDER}/a.md`);
+  put(r, `${FOLDER}/inner/b.md`);
+  const real: { open(folder: string): Dir; stamp(file: string): { size: number; mtimeMs: number } } = { open: opendirSync, stamp: statSync };
+  const said = (code: string): NodeJS.ErrnoException => Object.assign(new Error(code), { code });
+  const busy: typeof real = {
+    ...real,
+    open: (folder) => {
+      if (folder.endsWith("inner")) throw said("EBUSY");
+      return real.open(folder);
+    },
+  };
+  assert.equal(look(root, [FOLDER], [], 5000, busy), null, "a folder not to be opened");
+  const locked: typeof real = {
+    ...real,
+    stamp: (file) => {
+      if (file.endsWith("b.md")) throw said("EPERM");
+      return real.stamp(file);
+    },
+  };
+  assert.equal(look(root, [FOLDER], [], 5000, locked), null, "a file not to be sized");
+  // A folder that is not there holds nothing still: a job may make it.
+  assert.deepEqual(look(root, [`${FOLDER}/made-later`], [], 5000, { ...real, open: () => { throw said("ENOENT"); } }), {});
+});
+
+test(".git is left out by its name whatever its case, and as a file too: in a worktree it is one", async (t) => {
+  const r = rig(t);
+  put(r, "README.md", "# Before\n");
+  put(r, ".git", "gitdir: ../.git/worktrees/one\n");
+  put(r, "docs/.GIT/config", "[core]");
+  const job = r.task({ writes: [{ path: "README.md", shape: "The readme" }] });
+  r.queue.leaseNext({ worker: "ann" });
+  const files: string[] = Object.keys(JSON.parse(kept(r, job.id) ?? "{}").files);
+  assert.equal(files.includes("README.md"), true);
+  assert.equal(files.some((path) => path === ".git" || path.startsWith("docs/.GIT/")), false, "neither is in it");
+  put(r, ".git", "gitdir: ../.git/worktrees/two\n");
+  put(r, "docs/.GIT/config", "[core] edited");
+  put(r, "README.md", "# After\n");
+  assert.equal((await r.queue.complete(job.id, "README.md")).status, "done");
+});
+
+test("whether the check is on is read inside the lease: a stored value that is wrong leases nothing", (t) => {
+  const r = rig(t, {
+    queue: {
+      checkWrites: () => {
+        throw new ConfigError('the settings of the ledger: worker.checkWrites must be a boolean (got "no")');
+      },
+    },
+  });
+  const job = r.task();
+  assert.throws(() => r.queue.leaseNext({ worker: "ann" }), ConfigError);
+  assert.deepEqual([r.queue.get(job.id)?.status, r.attempts()], ["queued", []], "no job was leased and no attempt began");
+  assert.equal(kept(r, job.id), undefined);
 });
