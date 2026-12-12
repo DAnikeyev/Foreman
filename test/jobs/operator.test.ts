@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execute, iso, recentEvents } from "../../src/core/index.ts";
-import { createQueue } from "../../src/jobs/index.ts";
+import { createQueue, DEFAULT_QUEUE_LIMITS } from "../../src/jobs/index.ts";
 import { refusal } from "../core/helpers/check.ts";
 import { MINUTE, refused, rig, RUN, rowOf } from "./helpers/queue.ts";
 
@@ -348,7 +348,7 @@ test("29. cancelRunJobs: queued ticks are cancelled, leased ticks are marked, do
 });
 
 test("36. park on a queued tick and on a failed tick: refused with the message of §6.2.10", (t) => {
-  const r = rig(t, { queue: { limits: () => ({ attempts: 1, leaseMinutes: 30, backoffMinutes: [1, 5, 15, 60] }) } });
+  const r = rig(t, { queue: { limits: () => ({ ...DEFAULT_QUEUE_LIMITS, attempts: 1 }) } });
   const waiting = r.tick();
   refusal(() => r.queue.park(waiting.id), 409, `${waiting.id} is a tick of run ${RUN}: cancel or retry the run`);
   const failed = r.tick({ stage: "review" });

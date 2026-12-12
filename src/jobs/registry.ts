@@ -1,8 +1,9 @@
-// What the queue is told instead of deciding: its three limits, and the validators of the roles.
+// What the queue is told instead of deciding: its four limits, and the validators of the roles.
 //
 // The limits live in one section of the ledger (§6.23), so that a setting has one home. A job copies
 // the attempts when it is queued; the lease and the backoff are read at each lease and at each
-// release (D49), so a change reaches the queue at once and leaves the jobs in it as they are.
+// release, and the batch at each call of a batch (D49, D91), so a change reaches the queue at once
+// and leaves the jobs in it as they are.
 //
 // A validator is code that checks what a job of one role wrote. The kernel knows no role: it looks
 // the validator up by the role id a job carries, and a role without one gets the built-in check alone
@@ -10,11 +11,12 @@
 import type { SettingsSection } from "../core/index.ts";
 import type { QueueLimits, Validator, ValidatorRegistry } from "./types.ts";
 
-/** §6.2.5 and §6.2.6, as they are when the settings say nothing. */
+/** §6.2.4, §6.2.5 and §6.2.6, as they are when the settings say nothing. */
 export const DEFAULT_QUEUE_LIMITS: QueueLimits = {
   attempts: 3,
   leaseMinutes: 30,
   backoffMinutes: [1, 5, 15, 60],
+  batchMax: 4,
 };
 
 /** The section "queue" of §6.23. */
@@ -51,6 +53,15 @@ export const QUEUE_SETTINGS: SettingsSection = {
       // A copy: the settings in force hand this list to a caller, and a caller may change what it holds.
       default: [...DEFAULT_QUEUE_LIMITS.backoffMinutes],
       about: "The wait before the next attempt: the n-th number after the n-th failed attempt, and the last number for every attempt after. Read at each release.",
+    },
+    {
+      key: "batchMax",
+      label: "Most jobs at a time",
+      type: "integer",
+      min: 1,
+      max: 100,
+      default: DEFAULT_QUEUE_LIMITS.batchMax,
+      about: "The most jobs one call of tick next --count takes. Read at each call.",
     },
   ],
 };

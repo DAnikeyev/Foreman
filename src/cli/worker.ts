@@ -23,9 +23,16 @@ export const workerCommands: Readonly<Record<string, Handler>> = {
     // A name that says nothing is no name: the worker steps refuse it before anything is leased.
     const as = args.values["--as"] ?? "";
     const kind = choice(args, "--kind", ["tick", "task"]);
+    const count = whole(args, "--count", 1);
     // The visit is noted first, as a step of the loop does: a `tick next` that hands out nothing still says that the worker came (§6.20).
     scope.workers.visit(as);
-    const job = scope.queue.leaseNext({ worker: as, role: args.values["--role"], kind });
+    const options = { worker: as, role: args.values["--role"], kind };
+    // With --count, up to that many jobs in one transaction: for a session that hands them to helpers of its own and reports each (§6.2.4).
+    if (count !== undefined) {
+      const jobs = scope.queue.leaseMany(options, count).map((job) => handout(job));
+      return { ok: true, jobs, count: jobs.length };
+    }
+    const job = scope.queue.leaseNext(options);
     return job === null ? { ok: true, none: true } : { ok: true, job: handout(job) };
   },
 

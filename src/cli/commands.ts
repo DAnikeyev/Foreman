@@ -25,8 +25,8 @@ function entry(given: Entry): CommandDef {
 const ENTRIES: CommandDef[] = [
   entry({
     name: "tick next",
-    flags: ["--as {name}", "--role {id}", "--kind {tick or task}"],
-    about: "Takes one ready job for the worker --as names, with its whole prompt; says none when nothing is ready.",
+    flags: ["--as {name}", "--role {id}", "--kind {tick or task}", "--count {n}"],
+    about: "Takes one ready job for the worker --as names, with its whole prompt; says none when nothing is ready. With --count, up to that many jobs in one transaction, and never more than queue.batchMax.",
   }),
   entry({
     // The two rows of the table are one command: a report is one of the two.

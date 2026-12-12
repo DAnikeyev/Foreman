@@ -117,6 +117,8 @@ export interface QueueLimits {
   attempts: number;
   leaseMinutes: number;
   backoffMinutes: number[];
+  /** §6.2.4: the most jobs one `leaseMany` leases. */
+  batchMax: number;
 }
 
 /** Checks what a job wrote. Returns what is wrong, one line each, naming the file; an empty list accepts. */
@@ -159,6 +161,8 @@ export interface Queue {
   list(filter?: JobFilter): JobView[];
   /** §6.2.4. One transaction. Null when nothing is ready. */
   leaseNext(options: LeaseOptions): Job | null;
+  /** §6.2.4. Up to `count` jobs, each the one `leaseNext` would take then, in one transaction: all of them or none. Throws Refusal (400) for a count outside 1 to `queue.batchMax`. */
+  leaseMany(options: LeaseOptions, count: number): Job[];
   /** Leases one job that is ready now. Throws Refusal (404, 409). */
   lease(id: string, worker: string): Job;
   /** §6.2.8. Throws Refusal (404, 409). */

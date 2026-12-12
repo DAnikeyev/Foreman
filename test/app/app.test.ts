@@ -35,7 +35,7 @@ test("1. openApp on a company without modules: every part is there; the timers r
   assert.deepEqual(app.settingsSections().map((one) => one.id), ["transport", "queue", "worker"], "the kernel's three, in the order of §6.23");
   assert.deepEqual(app.following(), []);
   assert.deepEqual(app.queue.list(), []);
-  assert.deepEqual(app.queue.limits(), { attempts: 3, leaseMinutes: 30, backoffMinutes: [1, 5, 15, 60] });
+  assert.deepEqual(app.queue.limits(), { attempts: 3, leaseMinutes: 30, backoffMinutes: [1, 5, 15, 60], batchMax: 4 });
   assert.deepEqual(app.timers.list().map((one) => [one.id, one.enabled, one.title]), [
     ["role:editor", false, "Editor: schedule"],
     ["role:writer", false, "Writer: schedule"],

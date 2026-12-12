@@ -31,7 +31,7 @@ test("14. a route's refusal: POST /api/runs/{id}/continue on a run that is not w
     ["/api/timers/nope/fire", {}, 404, "no timer nope: the timers are none"],
     ["/api/settings/nowhere", { a: 1 }, 404, 'no settings section "nowhere": the sections are transport, queue, worker'],
     // A field nobody defined, and one of the wrong shape: the settings' own messages, each naming what to give.
-    ["/api/settings/queue", { nope: 1 }, 400, 'settings queue: unknown field "nope": the fields are attempts, leaseMinutes, backoffMinutes'],
+    ["/api/settings/queue", { nope: 1 }, 400, 'settings queue: unknown field "nope": the fields are attempts, leaseMinutes, backoffMinutes, batchMax'],
     ["/api/settings/queue", { leaseMinutes: 0 }, 400, "settings queue.leaseMinutes: must be a whole number from 1 to 1440 (got 0)"],
     ["/api/runs/nothing", {}, 404, "no route: POST /api/runs/nothing"],
     [`/api/runs/${run.id}/reject`, { note: "No" }, 409, `${run.id} is queued, not waiting: only a waiting run can be rejected`],

@@ -53,6 +53,52 @@ test("5b. --role and --kind narrow what a call takes, as they narrow the lease f
   assert.equal(jobOf(taken.line).id, tick.id);
 });
 
+test("5c. tick next --count n prints jobs and count — one job asked for is a batch of one, not the line of a lease without --count; above queue.batchMax it is the error line; tick done is as it was", async (t) => {
+  const r = rig(t);
+  const tasks = ["first", "second", "third", "fourth"].map((note) => r.task("writer", `Write the ${note} note.`));
+  const batch = await r.run("tick", "next", "--as", "ann", "--count", "2");
+  assert.equal(batch.code, 0);
+  assert.deepEqual([Object.keys(batch.line), batch.line.count], [["ok", "jobs", "count"], 2]);
+  const jobs = batch.line.jobs as JobHandout[];
+  // Each whole, with its prompt and without its result: what one job is handed out with.
+  assert.deepEqual(
+    jobs.map((job) => [job.id, job.leasedBy, job.status]),
+    [
+      [tasks[0]?.id, "ann", "leased"],
+      [tasks[1]?.id, "ann", "leased"],
+    ],
+  );
+  assert.ok(jobs.every((job) => !("result" in job)), "and without its result");
+  assert.match(jobs[0]?.prompt ?? "", /Write the first note\./);
+  assert.deepEqual(jobs.map((job) => ({ ...job, result: null })), tasks.slice(0, 2).map((job) => r.queue.get(job.id)));
+  assert.equal(r.queue.get(tasks[2]?.id ?? "")?.status, "queued", "and no more than were asked for");
+
+  // The limit is the setting, and the line names it. The refused call leased nothing.
+  const tooMany = await r.run("tick", "next", "--as", "ben", "--count", "5");
+  assert.equal(tooMany.code, 1);
+  assert.deepEqual(tooMany.line, { ok: false, command: "tick next", error: "one call leases 1 to 4 jobs (queue.batchMax): this one asked for 5" });
+  assert.equal(r.queue.get(tasks[2]?.id ?? "")?.status, "queued");
+  const zero = await r.run("tick", "next", "--as", "ben", "--count", "0");
+  assert.deepEqual(zero.line, { ok: false, command: "tick next", error: '--count must be a whole number from 1 up (got "0")' });
+
+  // One asked for and one taken is a batch of one: the same shape, and never `{ ok, job }` or `{ ok, none }` (§6.13).
+  const single = await r.run("tick", "next", "--as", "cy", "--count", "1");
+  assert.deepEqual([single.code, single.raw === JSON.stringify(single.line), Object.keys(single.line), single.line.count, (single.line.jobs as JobHandout[]).map((job) => [job.id, job.leasedBy])], [0, true, ["ok", "jobs", "count"], 1, [[tasks[2]?.id, "cy"]]]);
+  // Fewer ready than asked for: what there is.
+  const rest = await r.run("tick", "next", "--as", "ben", "--count", "2");
+  assert.deepEqual([rest.line.count, (rest.line.jobs as JobHandout[]).map((job) => [job.id, job.leasedBy])], [1, [[tasks[3]?.id, "ben"]]]);
+  // None ready: an empty list and a count of 0, and not `none`.
+  const empty = await r.run("tick", "next", "--as", "dan", "--count", "3");
+  assert.deepEqual([empty.code, empty.raw, empty.line, empty.err], [0, '{"ok":true,"jobs":[],"count":0}', { ok: true, jobs: [], count: 0 }, []]);
+
+  // The report is the same for a job of a batch: one tick done for each, and the others stay where they are.
+  for (const task of tasks) r.write(task.writes[0], REPORT);
+  const first = await r.run("tick", "done", tasks[0]?.id ?? "", "--ok", tasks[0]?.writes[0]);
+  assert.equal(first.code, 0);
+  assert.equal(jobOf(first.line).status, "done");
+  assert.deepEqual(tasks.map((task) => r.queue.get(task.id)?.status), ["done", "leased", "leased", "leased"]);
+});
+
 test("6. tick done --ok on a report that is not accepted exits 1 with the refusal; after the fix exits 0", async (t) => {
   const r = rig(t);
   const task = r.task();
@@ -240,4 +286,19 @@ test("25. tick next --as ann notes the visit of ann, with a job or without (§6.
   assert.ok(Date.parse(last.lastVisitAt ?? "") >= Date.parse(visit.lastVisitAt ?? ""), "the moment of the visit moved, or stood");
   assert.deepEqual(last.sitting, null, "`tick next` opens no sitting");
   assert.deepEqual(last.holding, [task.id]);
+});
+
+test("25b. tick next --count notes the visit of the worker, with jobs or without, and opens no sitting (§6.13, §6.20)", async (t) => {
+  const r = rig(t);
+  const workers = createWorkerSteps(r.world.ctx, r.queue);
+  const none = await r.run("tick", "next", "--as", "ann", "--count", "3");
+  assert.deepEqual(none.line, { ok: true, jobs: [], count: 0 });
+  const [visit] = workers.list();
+  assert.deepEqual([visit?.name, visit?.sitting, visit?.holding], ["ann", null, []], "the worker came, and no sitting opened");
+
+  const tasks = [r.task(), r.task()];
+  const batch = await r.run("tick", "next", "--as", "ann", "--count", "3");
+  assert.equal(batch.line.count, 2);
+  const [again] = workers.list();
+  assert.deepEqual([again?.name, again?.sitting, again?.holding], ["ann", null, tasks.map((task) => task.id)], "and a batch holds what it leased, with no sitting");
 });

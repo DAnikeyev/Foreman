@@ -412,7 +412,7 @@ Ticks, tasks and to-dos are rows of `jobs`, told apart by `kind`. One implementa
 | `parked` | Held by the operator until made ready | tasks only |
 | `open` | A to-do not done yet | to-dos only |
 
-`done` and `cancelled` are final. A to-do is only ever `open`, `done` or `cancelled`. A to-do is never leased: `leaseNext` and `lease` skip every row of kind `todo`.
+`done` and `cancelled` are final. A to-do is only ever `open`, `done` or `cancelled`. A to-do is never leased: `leaseNext`, `leaseMany` and `lease` skip every row of kind `todo`.
 
 **Origins.** `origin` says who queued the job, and is only ever shown: `pipeline` for a tick the engine queued, and for the to-do of an `operator` stage; `timer` for the routine and a role's schedule; `role` for **Run now** on a role (`POST /api/roles/{id}/run`); `operator` for `task add`, `todo add`, `POST /api/tasks` and `POST /api/todos`; `report` for the to-dos of the report protocol and for the tasks its handlers queue (§6.9); `health` for the to-do of the sweep. There is no origin `module`: a module changes the queue only through one of these roads, and the road says who queued.
 
@@ -422,7 +422,7 @@ Ticks, tasks and to-dos are rows of `jobs`, told apart by `kind`. One implementa
 |---|---|---|---|---|
 | J1 | (new) | `queued` | The pipeline (a tick), a role timer, the operator, a manager's worker, a report handler (§6.9) | `Queue.enqueue` |
 | J2 | (new) | `open` | The report protocol, an `operator` stage, the health sweep, the operator | `Queue.openTodo` |
-| J3 | `queued` | `leased` | A worker of any transport, `tick next`, `worker`, the page | `leaseNext`, `lease` |
+| J3 | `queued` | `leased` | A worker of any transport, `tick next`, `worker`, the page | `leaseNext`, `leaseMany`, `lease` |
 | J4 | `leased` | `done` | The worker that reports `--ok`, once code accepts the files | `complete` |
 | J5 | `leased` | `queued` | The worker that reports `--fail`, or the queue when a lease runs out; only while `attempts < maxAttempts` | `fail`, `expire` |
 | J6 | `leased` | `failed` | The same two, when `attempts = maxAttempts` | `fail`, `expire` |
@@ -448,7 +448,9 @@ A job is **ready** when it is `queued` and its `availableAt` is not after now.
 4. One candidate: it is leased. Two: **the kind that was leased last goes second.** The kind leased is kept in `queue_state.lastKind`, so workers in different processes alternate on one ledger. Nothing was ever leased (`lastKind` is null): **the tick goes first**, because a tick holds a run that goes on only through it. This is the fairness rule: a busy pipeline never starves the roles, and a busy role never starves the pipeline. The most a ready job waits behind the other kind is one lease.
 5. None: `null`.
 
-The transport loop, `tick next` and `worker` all lease through `leaseNext`, so the rule holds for every worker.
+`leaseMany(options, count)` leases up to `count` jobs, in one transaction, by the same steps: step 1 once, then steps 2 to 4 once for each job of the batch. Each lease takes the job a call of `leaseNext` would take at that moment — every lease of the batch keeps the kind it leased in `queue_state.lastKind` — so **the fairness rule holds inside a batch as it holds between calls**: with both kinds ready, they alternate. All the leases of a batch share one moment: one `leaseUntil`, one `startedAt`. Fewer than `count` ready: those. None: an empty list, and nothing leased — though step 1 may have ended leases that ran out, as it does for every call. A count outside 1 to `queue.batchMax` (§6.23) is refused (400) before anything is ended or leased, and the message names the limit: `one call leases 1 to {max} jobs (queue.batchMax): this one asked for {count}`. A batch is all of it or none: a lease of it that fails undoes the leases before it, with their events.
+
+The transport loop, `tick next` and `worker` all lease through `leaseNext`, so the rule holds for every worker; `tick next --count` leases through `leaseMany`, and so it holds for a batch.
 
 #### 6.2.5 The lease
 
@@ -471,7 +473,7 @@ A tick that fails fails its stage and its run (§6.3). A task that fails stays o
 
 #### 6.2.7 Lease expiry
 
-A lease that ran out is ended when something looks: at the start of `leaseNext`, `lease`, `complete` and `fail`, and by the sweep of the server every 30 s (§6.20, §7.8). `expire()` ends every `leased` job whose `leaseUntil` is not after now: released with the reason `the lease ran out` (J5 or J6), or `cancelled` when `cancelRequested` is set (J7). It returns how many it ended.
+A lease that ran out is ended when something looks: at the start of `leaseNext`, `leaseMany`, `lease`, `complete` and `fail`, and by the sweep of the server every 30 s (§6.20, §7.8). `expire()` ends every `leased` job whose `leaseUntil` is not after now: released with the reason `the lease ran out` (J5 or J6), or `cancelled` when `cancelRequested` is set (J7). It returns how many it ended.
 
 A report that arrives after its lease ran out is refused, because `complete` expires first.
 
@@ -1231,6 +1233,8 @@ The budgets bound a sitting: one session never works through a long queue in one
 
 `tick next --as {name}` is the same lease without the sitting: one call, one job or `{ "ok": true, "none": true }`. It notes the visit first, as a step of the loop does.
 
+With `--count {n}` it leases up to n ready jobs in one transaction (§6.2.4, `leaseMany`) and prints `{ "ok": true, "jobs": [JobHandout, …], "count": {how many} }`: the jobs it leased, each whole with its prompt, in the order it leased them, and how many that is — at most n, and fewer when fewer were ready; an empty list and `0` when nothing was. The count asked for is a whole number from 1 up, and at most `queue.batchMax` (§6.23); above it the line is the error line, and nothing is leased. It is for a session that hands the jobs to helpers of its own: each is reported with its own `tick done`. A batch opens no sitting, as the one job does not.
+
 ### 6.14 The automation prompt
 
 The automation prompt is the procedure a worker session is started with. It lives in the repository, in the company folder: `{paths.automation}`. An automation that starts a session gets it from there with one command, so the procedure is versioned and never typed into a scheduler.
@@ -1444,7 +1448,7 @@ A to-do is ended with `POST /api/jobs/{id}/done` only when the job is a to-do (`
 
 `POST /api/settings/{section}` sends the fields it changes; the others stay. `POST /api/timers/{id}` with a `kind` replaces the spec, then `enabled` is applied (§6.4.6).
 
-The command line and the page call the same functions: `POST /api/jobs/next` does what `tick next` does, `POST /api/jobs/{id}/done` what `tick done`, `POST /api/tasks` what `task add`, and so on, one function per row.
+The command line and the page call the same functions: `POST /api/jobs/next` does what `tick next` does without `--count` (the page takes one job at a time), `POST /api/jobs/{id}/done` what `tick done`, `POST /api/tasks` what `task add`, and so on, one function per row.
 
 ### 6.17 The security model
 
@@ -1477,7 +1481,7 @@ Every command prints **exactly one line** on stdout: a JSON object, ending with 
 
 | Command | Arguments | The line |
 |---|---|---|
-| `tick next` | `--as {name}`, `--role {id}`, `--kind {tick or task}` | `{ ok: true, job }`: a `JobHandout`; or `{ ok: true, none: true }` |
+| `tick next` | `--as {name}`, `--role {id}`, `--kind {tick or task}`, `--count {n}` | `{ ok: true, job }`: a `JobHandout`; or `{ ok: true, none: true }`. With `--count`: `{ ok: true, jobs, count }` (§6.13) |
 | `tick done {id}` | `--ok {file}` | `{ ok: true, job }` |
 | `tick done {id}` | `--fail "{reason}"` | `{ ok: true, job }` |
 | `worker` | `--as {name}`, `--role {id}`, `--max-jobs {n}`, `--max-minutes {n}` | §6.13 |
@@ -1768,7 +1772,7 @@ Every setting has **one home**. Nothing is read from two places, so nothing can 
 | The standing instructions | `paths.instructions` | The operator, by hand | absent |
 | The automation prompt | `paths.automation` | The operator, by hand | §6.14 |
 | `transport.id` | The ledger, section `transport` | `settings set`, the page | `bridge` |
-| `queue.attempts`, `queue.leaseMinutes`, `queue.backoffMinutes` | The ledger, section `queue` | The same | `3`, `30`, `[1, 5, 15, 60]` |
+| `queue.attempts`, `queue.leaseMinutes`, `queue.backoffMinutes`, `queue.batchMax` | The ledger, section `queue` | The same | `3`, `30`, `[1, 5, 15, 60]`, `4` |
 | `worker.maxJobs`, `worker.maxMinutes`, `worker.idleMinutes` | The ledger, section `worker` | The same | `5`, `120`, `30` |
 | Whether a timer is on, and its spec | The ledger, table `timers` | `timer set`, `timer on`, `timer off`, the page | The definition's spec, off |
 | A module's settings | The ledger, the module's section | `settings set`, the page | The module's |
@@ -1785,6 +1789,7 @@ The sections:
 | `queue` | `attempts` | integer | 1 to 20 | `3` |
 | `queue` | `leaseMinutes` | integer | 1 to 1440 | `30` |
 | `queue` | `backoffMinutes` | integer[] | 1 to 10 numbers, each 0 to 1440 | `[1, 5, 15, 60]` |
+| `queue` | `batchMax` | integer | 1 to 100 | `4` |
 | `worker` | `maxJobs` | integer | 1 to 100 | `5` |
 | `worker` | `maxMinutes` | integer | 1 to 1440 | `120` |
 | `worker` | `idleMinutes` | integer | 1 to 1440 | `30` |
@@ -2302,7 +2307,7 @@ Nothing in `src`. Node built-ins in the tests.
 |---|---|
 | `src/jobs/types.ts` | The declarations below |
 | `src/jobs/rows.ts` | The SQL of `jobs` and `job_attempts`, the mapping of a row to a `Job`, the listeners of `onChange` |
-| `src/jobs/queue.ts` | `createQueue`: `enqueue`, `get`, `list`, `leaseNext`, `lease`, `expire`, `oldestReady` |
+| `src/jobs/queue.ts` | `createQueue`: `enqueue`, `get`, `list`, `leaseNext`, `leaseMany`, `lease`, `expire`, `oldestReady` |
 | `src/jobs/complete.ts` | `complete`, `fail`: the checks, the validators, the accepting transaction |
 | `src/jobs/operator.ts` | `cancel` and its cascade, `park`, `retry`, `openTodo`, `finishTodo`, `cancelRunJobs` |
 | `src/jobs/transitions.ts` | The transitions of §6.2.3 that more than one part of the queue makes, each one way: a lease, the end of an attempt that went wrong, a cancellation asked for or at once, the cascade of a cancelled parent, and the end of the leases that ran out |
@@ -2434,6 +2439,8 @@ export interface QueueLimits {
   attempts: number;
   leaseMinutes: number;
   backoffMinutes: number[];
+  /** §6.2.4: the most jobs one `leaseMany` leases. */
+  batchMax: number;
 }
 
 /** Checks what a job wrote. Returns what is wrong, one line each, naming the file; an empty list accepts. */
@@ -2476,6 +2483,8 @@ export interface Queue {
   list(filter?: JobFilter): JobView[];
   /** §6.2.4. One transaction. Null when nothing is ready. */
   leaseNext(options: LeaseOptions): Job | null;
+  /** §6.2.4. Up to `count` jobs, each the one `leaseNext` would take then, in one transaction: all of them or none. Throws Refusal (400) for a count outside 1 to `queue.batchMax`. */
+  leaseMany(options: LeaseOptions, count: number): Job[];
   /** Leases one job that is ready now. Throws Refusal (404, 409). */
   lease(id: string, worker: string): Job;
   /** §6.2.8. Throws Refusal (404, 409). */
@@ -4282,7 +4291,7 @@ The decisions the design takes, each with the alternative an operator may prefer
 
 **D48. Is a report accepted after its lease ran out?** Decision: refused: a report expires the leases first. Alternative: accepted while the row still says `leased`, which saves an attempt when nobody else took the job.
 
-**D49. When are the queue's limits read?** Decision: `maxAttempts` is copied to the job when it is queued; `leaseMinutes` is read at each lease and the backoff at each release. Alternative: copy all three at enqueue.
+**D49. When are the queue's limits read?** Decision: `maxAttempts` is copied to the job when it is queued; `leaseMinutes` is read at each lease and the backoff at each release. Alternative: copy all three at enqueue. `batchMax` came later (D91) and is read like them, at each call of a batch.
 
 **D50. In what order are the jobs of one kind leased?** Decision: what the operator or a role asked for goes before what a timer queued, then the oldest first. Alternative: age alone.
 
@@ -4363,4 +4372,6 @@ The decisions the design takes, each with the alternative an operator may prefer
 **D89. How does the command line learn what the company's modules add?** Decision: from `extensions(root)`, which opens an app of the root, reads it and closes it: a promise, never null, and with no module it gives the transports of `transports.json` as ever; each function of the wiring takes the root as `runCli` resolved it (§7.11, §7.13). Alternative: a synchronous loader of the modules, a second way to load them; or wiring without a root, which serves whichever company the working folder holds.
 
 **D90. Does `start` open the page when the server of the company runs already?** Decision: yes. Without `--quiet` the page is opened whenever this company's server answers, at step 1 or at step 3: the operator who runs `start` asks for the console (§6.21). Alternative: opening only after a server was started, which answers `alreadyRunning` without the page that was asked for.
+
+**D91. May one call lease more than one job, and what becomes of the fairness rule in a batch?** Decision: yes, through `leaseMany(options, count)`: up to `count` jobs, at most `queue.batchMax` (§6.23), in one transaction; each lease of the batch takes the job a call of `leaseNext` would take at that moment, so a tick and a task that are both ready alternate in a batch as they do between calls; a batch is all of it or none (§6.2.4). Alternative: the oldest ready jobs whatever their kind, which lets a batch of ticks hold every task back for as long as the batch is worked; or one transaction per job, which leaves a worker holding the jobs of a batch that was half leased.
 
