@@ -101,6 +101,12 @@ function wake(job: Job, company: CardContext["state"]["company"]): Html {
   return html`${form({ path, toast: "A worker was woken" })}<div class="buttons"><button type="submit">Wake a worker</button></div></form>`;
 }
 
+/** What the role of a job names as its transport (§6.12), said on the drawer of the job. A role that names none says nothing: the one in force serves it. */
+function transportOf(job: Job, roles: CardContext["state"]["roles"]): Html {
+  const named = roles.find((role) => role.id === job.role)?.transport ?? null;
+  return named === null ? NOTHING : html`<p class="small">Its role names the transport <span class="mono">${named}</span>.</p>`;
+}
+
 /** One job whole (§6.15): what it asks, its prompt to copy, its files, its result, its error, and what happened to it. */
 function drawerBody({ ctx, state, item }: DrawerContext): Html {
   const job = item as Job;
@@ -109,6 +115,7 @@ function drawerBody({ ctx, state, item }: DrawerContext): Html {
   return html`<p>${pill(job.status)} <span class="mono small">${job.id}</span></p>
     <p class="small muted">${jobMeta(job, state.now)}${run === undefined ? NOTHING : html` · ${run}`}</p>
     ${parent === undefined ? NOTHING : html`<p class="small">${job.kind === "todo" ? "It came from" : "It was delegated in"} ${parent}.</p>`}
+    ${transportOf(job, state.roles)}
     ${job.note === null ? NOTHING : html`<p class="small">Note: ${job.note}</p>`}
     ${job.cancelRequested ? html`<p class="small bad">Cancel asked: the job ends when ${job.leasedBy ?? "the worker"} reports, or when its lease runs out.</p>` : NOTHING}
     ${job.error === null ? NOTHING : html`<p class="small bad">${job.error}</p>`}

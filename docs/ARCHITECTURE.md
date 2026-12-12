@@ -858,7 +858,7 @@ Example:
 
 #### 6.5.4 `roles.json`
 
-One object with one field, `roles`: an array. A role has exactly these ten fields, and all ten are given:
+One object with one field, `roles`: an array. A role has exactly these ten fields, and all ten are given; an eleventh, `transport`, may be given:
 
 | Field | Shape | Rule |
 |---|---|---|
@@ -872,6 +872,7 @@ One object with one field, `roles`: an array. A role has exactly these ten field
 | `rules` | array of strings | 0 to 30: what must hold |
 | `manages` | array of strings | 0 or more role ids of this file: the roles the operator grants to this one (§6.10). None is the role itself, none twice |
 | `scheduleDefault` | a timer spec | §6.4.1. The spec the role's timer starts with, disabled |
+| `transport` | string | Optional (§6.12, D95): `bridge`, or the id of an entry of `transports.json`. Left out: the one in force serves the role. Checked whenever the file is read, against the ids of `transports.json` at that moment: `company/config/roles.json: roles[{i}].transport: "{id}" is not a transport that is registered: name "bridge" or an id of company/config/transports.json, whose ids are {the ids, or "none"}`; and a text that is no id: `roles[{i}].transport: must be "bridge" or the id of an entry of company/config/transports.json (got …)`. The field comes back as it was written: a role that names none has no such field |
 
 **The placeholders** (the same rule in `roles.json` and in `pipeline.json`). A path of `writes` and of `reads` may hold `<day>`, `<job>`, `<role>` and `<run>`. They are filled when the job is made, by the prompt builders of roles (§7.5), before the prompt is stored: `reportPath` fills `<day>`, `<job>` and `<role>`; the prompt builders use it for every path of a task and of a tick, and `buildTickPrompt` fills `<run>` besides, with the id of the run it is given. `<day>` is the local day the job was queued (`YYYY-MM-DD`), `<job>` the job's id, `<role>` the role's id and `<run>` the run's id. `<run>` is refused in `roles.json`, where no run is: `company/config/roles.json: roles[{i}].writes[{j}].path: <run> stands for a run, and a task has none`. A line of text is never filled, and one of the four in a line is refused when the file is read, so that nobody waits for it: `{where}: <{word}> is filled in a path, never in a line of text: name the file in writes or in reads`. The lines of text are a `task` line, a line of `notReads`, a `rule`, a `command`, a `shape` and a title. A `{word}` of the five command strings (§6.5.3) is another thing: it is filled there and nowhere else.
 
@@ -1176,6 +1177,8 @@ export interface TransportState {
 **The registry.** `TransportRegistry` (`createTransportRegistry`): `add(definition)`, `get(id)`, `ids()`. An id twice is refused. The composition root adds `bridge` first, then one headless transport for each entry of `transports.json`.
 
 **The transport in force** is one setting, `transport.id` (§6.23): default `bridge`. The server starts that one and no other. It is one for the whole company in version 0.
+
+**A transport a role names.** A role may say which transport its jobs are meant for, with `transport` in `roles.json` (§6.5.4, D95): `bridge`, or the id of an entry of `transports.json`. The field is checked wherever the file is read — against the ids of `transports.json` at that moment, as both files are read at every use — and it is shown: the roles card says of each role which transport it names, and the drawer of a job of the role says the same; `roles[{i}].transport` of the state document (§6.19) is the id, or null where none is named. Which transport takes a job is still the one in force: a transport that a role names and that is not the one in force is started by nothing, and leases nothing.
 
 **The transport watches the queue; nothing calls a transport.** A transport leases through `queue.leaseNext`, so the fairness rule holds for it, and the pipeline only puts ticks in the queue and waits for their status (§6.3.2). No area but the composition root knows a transport.
 
@@ -1581,6 +1584,8 @@ export interface RoleView {
   managedBy: string[];
   /** Null when the role has no timer (it is not registered yet). */
   schedule: TimerRow | null;
+  /** The transport the role names for its jobs (§6.12); null when it names none, and the one in force serves it. */
+  transport: string | null;
   /** The tasks of the role that are queued, leased or parked. */
   queued: number;
   /** The newest task of the role, whatever its status. */
@@ -2714,7 +2719,7 @@ Foundation only. The routine and the schedules of the roles are definitions that
 | File | What it holds |
 |---|---|
 | `src/roles/types.ts` | The declarations below |
-| `src/roles/config.ts` | `createRoles`: `roles.json` read and checked on every call (§6.5.4) |
+| `src/roles/config.ts` | `createRoles`: `roles.json` read and checked on every call (§6.5.4), the transport a role names against the ids of `transports.json` (§6.12) |
 | `src/roles/prompt.ts` | `buildTaskPrompt`, `buildTickPrompt`, `previousReport`, `hasAuthority`, `reportPath`, the caps |
 | `src/roles/tasks.ts` | `createTask`, `roleTimers` |
 | `src/roles/report.ts` | The report protocol: `createReportHandlers`, `reportProtocol` |
@@ -2750,6 +2755,8 @@ export interface Role {
   /** The roles the operator granted to this one (§6.10). */
   manages: string[];
   scheduleDefault: TimerSpec;
+  /** The transport the role names for its jobs (§6.12): the bridge, or the id of an entry of `transports.json`. Absent: the one in force serves the role. */
+  transport?: string;
 }
 
 export interface Roles {
@@ -2839,6 +2846,8 @@ export interface RoleView {
   managedBy: string[];
   /** Null when the role has no timer (it is not registered yet). */
   schedule: TimerRow | null;
+  /** The transport the role names for its jobs (§6.12); null when it names none, and the one in force serves it. */
+  transport: string | null;
   /** The tasks of the role that are queued, leased or parked. */
   queued: number;
   /** The newest task of the role, whatever its status. */
@@ -4040,10 +4049,10 @@ export const KERNEL_MODULES: Module[];
 | Module | Its main card (`order`) | What the card holds | Its drawer card |
 |---|---|---|---|
 | `health` | Health (10) | The status and every finding with its fix; the transport, the workers and the queue of §6.20; Stop server (`POST /api/stop`) | none |
-| `board` | The board (20) | Four columns, **Queued**, **Running**, **For you**, **Done**, of §6.19's jobs, at most 50 a column; on a job: **Take** (`POST /api/jobs/{id}/lease` as the worker `page`, then copy `job.prompt` of the answer), Cancel, Retry, Park on a task and never on a tick (§6.2.10), and Done on a to-do; a form for a new task (`POST /api/tasks`) and one for a new to-do (`POST /api/todos`) | `job`: the job whole, its prompt included; and **Wake a worker** (`POST /api/jobs/{id}/wake`, §6.12) on a job that is `queued`, when the company gives `commands.wake` |
+| `board` | The board (20) | Four columns, **Queued**, **Running**, **For you**, **Done**, of §6.19's jobs, at most 50 a column; on a job: **Take** (`POST /api/jobs/{id}/lease` as the worker `page`, then copy `job.prompt` of the answer), Cancel, Retry, Park on a task and never on a tick (§6.2.10), and Done on a to-do; a form for a new task (`POST /api/tasks`) and one for a new to-do (`POST /api/todos`) | `job`: the job whole, its prompt included; the transport its role names, when it names one (§6.12); and **Wake a worker** (`POST /api/jobs/{id}/wake`, §6.12) on a job that is `queued`, when the company gives `commands.wake` |
 | `runs` | Runs (30) | The newest run that is `queued`, `running` or `waiting`, with its stages (status, attempts, time, the last lines of its log), and the runs that ended; Start a run (`POST /api/runs`); on the run: Cancel, Continue, Reject, Retry | `run` |
 | `queue` | Tick queue (40) | The ticks: `leased`, then `queued`, then the last twenty that ended, each with its run, its stage, its attempts and who holds it | none |
-| `roles` | Roles (50) | A role: its name, its purpose, its charter, what it manages and by whom it is managed, its schedule with on and off and the form of its spec, how many of its tasks wait, its last task; Run now (`POST /api/roles/{id}/run`) | `role` |
+| `roles` | Roles (50) | A role: its name, its purpose, its charter, what it manages and by whom it is managed, the transport it names (§6.12), its schedule with on and off and the form of its spec, how many of its tasks wait, its last task; Run now (`POST /api/roles/{id}/run`) | `role` |
 | `timers` | Timers (60) | Every timer: its spec in words, whether it is on, its next run, its last error; on and off, the form of its spec, Fire now | `timer` |
 | `usage` | Usage (70) | The sums of §7.9 for the last seven days, by role and by worker | none |
 | `events` | Events (80) | The newest 200 events; a job's and a run's events on their drawer cards | `event` |
@@ -4332,7 +4341,7 @@ The decisions the design takes, each with the alternative an operator may prefer
 
 **D16. Where do the command strings of a prompt come from?** Decision: five templates in `company.json`, with placeholders; their defaults are the command line's own words. Alternative: only the words that start the command line in the file, and the rest of each command string written in the prompt builder.
 
-**D17. Which fields does `roles.json` have?** Decision: ten fields, all given, named `id`, `name`, `purpose`, `charter`, `defaultTask`, `writes`, `commands`, `rules`, `manages`, `scheduleDefault`; a report's path must hold `<job>`. Alternative: optional fields with defaults, and the report's path fixed by the kernel.
+**D17. Which fields does `roles.json` have?** Decision: ten fields, all given, named `id`, `name`, `purpose`, `charter`, `defaultTask`, `writes`, `commands`, `rules`, `manages`, `scheduleDefault`; a report's path must hold `<job>`. Alternative: optional fields with defaults, and the report's path fixed by the kernel. Amended by D95: an eleventh field, `transport`, may be given; the ten stay needed.
 
 **D18. Who validates a role's report?** Decision: one a role, registered by a module, optional; a role without one gets the built-in check alone, and health says so. Alternative: a validator for every role, and the server refuses to start without it.
 
@@ -4485,4 +4494,6 @@ The decisions the design takes, each with the alternative an operator may prefer
 **D93. How is a worker brought to a job that waits, when nobody comes for it?** Decision: by `commands.wake` in `company.json` (§6.5.3), a command line as `transports.json` writes one, which **Wake a worker** on the drawer of a `queued` job and `POST /api/jobs/{id}/wake` (§6.16) run once for the job — started as a headless transport starts its child, and let go as the launcher lets the server go (§7.13) — leasing nothing and writing `job.woken`. Which program opens a session is the company's to say, as which program does a job is; the kernel starts none of its own. Alternative: a scheduler in the kernel that counts the jobs waiting and starts sessions by a policy, which is a second transport and a policy nobody can read in a file; `actions.wake()` alone, which makes the engine look and starts nothing where no session runs — the whole case of the bridge; or a sixth of the five command strings, which is one text a prompt shows and needs a shell to be split in two. What the log cannot take once the command was started is said on the console and never thrown: the session is opening, and an answer of failure would have another opened. A program the machine will not start is a setting of the company that is wrong where the fault is the command's, and the wake's own failure where it is the machine's.
 
 **D94. What makes a health answer this company's server?** Decision: its `app.root` must be absolute and must name the company's folder as the disk names both (`sameRoot`, §7.1), so that a link to the folder is the folder and a relative path is no root at all (§6.21). Alternative: the two resolved and compared as text, which took a relative root — whatever it named from the folder the command ran in — for this company's, and did not know a link to the folder for it. An answer is anybody's who holds the port (D35), and this is the one thing about it that is looked at.
+
+**D95. May a role name its own transport?** Decision: yes, by `transport` in `roles.json` (§6.5.4): `bridge`, or the id of an entry of `transports.json`, checked wherever the file is read against the ids of that file at that moment; a role that names none goes by the one in force. The field is shown on the roles card, on the drawer of a job of the role, and in the state document. In this it only names: the one in force still takes every job, and a transport that a role names and that is not the one in force is started by nothing — that it is started, and leases the jobs of the roles that name it, is not built. Alternative: a transport for a pipeline stage, which leaves tasks out; a setting of the ledger for each role, which puts what a file can say where only the page changes it; and one transport for the whole company, which is what version 0 had, and which makes one harness and one model serve every role.
 

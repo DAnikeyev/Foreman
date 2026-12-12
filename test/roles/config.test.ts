@@ -16,7 +16,7 @@ const FILE = "company/config/roles.json";
 const AT = `${FILE}: roles[0]`;
 /** The same place as a regular expression writes it. */
 const SPOT = "company/config/roles\\.json: roles\\[0\\]";
-const FIELDS = "id, name, purpose, charter, defaultTask, writes, commands, rules, manages, scheduleDefault";
+const FIELDS = "id, name, purpose, charter, defaultTask, writes, commands, rules, manages, scheduleDefault, transport";
 
 /** A rig whose roles file is the company's with one change made to it. */
 function changed(t: TestContext, change: (file: File) => void, company?: Record<string, unknown>): Rig {
@@ -148,6 +148,51 @@ test("2b. a role that can work comes back as it was written, and a fresh copy ev
   held.pop();
   assert.equal(roles.list()[0].rules.length, 30);
   assert.equal(roles.list().length, 3);
+});
+
+test("a role may name its transport: the bridge, or an id of transports.json, kept as it was written; one that is not registered is refused with the file, the role and the field (§6.12)", (t) => {
+  const TRANSPORTS = "company/config/transports.json";
+  const what = `must be "bridge" or the id of an entry of ${TRANSPORTS}`;
+  const notRegistered = (role: number, id: string, ids: string): string =>
+    `${FILE}: roles[${role}].transport: "${id}" is not a transport that is registered: name "bridge" or an id of ${TRANSPORTS}, whose ids are ${ids}`;
+  const two = {
+    "review-cli": { command: ["{node}", "company/workers/review.mjs", "{promptFile}"] },
+    "local-writer": { title: "Local writer", command: ["writer", "{promptFile}"] },
+  };
+  /** The company with its roles file changed, and the two transports written. */
+  const withTransports = (change: (file: File) => void): Rig => {
+    const made = changed(t, change);
+    made.world.write(TRANSPORTS, JSON.stringify({ transports: two }));
+    return made;
+  };
+  const named = changed(t, (file) => {
+    file.roles[0].transport = "review-cli";
+    file.roles[1].transport = "bridge";
+  });
+  // With no transports.json the bridge is the only transport there is.
+  configError(() => read(named), notRegistered(0, "review-cli", "none"));
+  named.world.write(TRANSPORTS, JSON.stringify({ transports: two }));
+  const roles = createRoles(named.world.ctx);
+  assert.deepEqual([roles.get("researcher").transport, roles.get("editor").transport, "transport" in roles.get("writer")], ["review-cli", "bridge", false], "a role that names none comes back without the field");
+  assert.deepEqual(roleViews(named.world.ctx, named.queue, named.timers).map((role) => role.transport), ["review-cli", "bridge", null], "and the page is told null where none is named");
+
+  // What is wrong: each refused with the file, the role and the field.
+  configError(() => read(withTransports((file) => void (file.roles[2].transport = "claude"))), notRegistered(2, "claude", "review-cli, local-writer"));
+  for (const bad of ["Review CLI", "", "review_cli", 7, null]) {
+    configError(() => read(withTransports((file) => void (file.roles[0].transport = bad))), `${AT}.transport: ${what} (got ${JSON.stringify(bad)})`);
+  }
+  // A transports.json that is not JSON is refused by its own message, where the role names a transport of it.
+  const broken = changed(t, (file) => void (file.roles[0].transport = "review-cli"));
+  broken.world.write(TRANSPORTS, "{ not json");
+  configError(() => read(broken), RegExp(`^${TRANSPORTS.replaceAll(".", "\\.")}: the file does not hold JSON`));
+
+  // Both files are read at every use (§6.5.1): a transport that comes to transports.json is named well from then on, and one that leaves it is refused.
+  const late = changed(t, (file) => void (file.roles[0].transport = "late-cli"));
+  configError(() => read(late), notRegistered(0, "late-cli", "none"));
+  late.world.write(TRANSPORTS, JSON.stringify({ transports: { "late-cli": two["local-writer"] } }));
+  assert.equal(createRoles(late.world.ctx).get("researcher").transport, "late-cli");
+  late.world.write(TRANSPORTS, JSON.stringify({ transports: {} }));
+  configError(() => read(late), notRegistered(0, "late-cli", "none"));
 });
 
 test("3. get of a role nobody knows: 404, with the roles there are", (t) => {

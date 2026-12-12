@@ -1,7 +1,8 @@
 // The kernel module `roles` (§6.15): a role as its charter and its files make it, never as a
 // session (§6.6.5). The card shows what each role is for, what it was granted and by whom (§6.10),
-// its schedule with the controls that set it, how many of its tasks wait, and Run now. The kernel
-// knows no role: every line of it comes from company/config/roles.json and from the ledger.
+// which transport it names (§6.12), its schedule with the controls that set it, how many of its
+// tasks wait, and Run now. The kernel knows no role: every line of it comes from
+// company/config/roles.json and from the ledger.
 
 import { createQueue } from "../../jobs/index.ts";
 import type { Queue } from "../../jobs/index.ts";
@@ -35,6 +36,10 @@ function facts(role: RoleView): Html {
   return html`<p>${role.purpose}</p>
     <p class="small muted">Charter: ${role.charter === null ? "none, so the task is all that is asked of it" : html`<span class="mono">${role.charter}</span>`}</p>
     <p class="small">The operator granted it ${names(role.manages)}. It is granted to ${names(role.managedBy)}.</p>
+    ${
+      // What the role names for its jobs (§6.12); the one in force serves a role that names none.
+      role.transport === null ? html`<p class="small">Its transport: none named; the one in force serves it.</p>` : html`<p class="small">Its transport: <span class="mono">${role.transport}</span>.</p>`
+    }
     <p class="small">${role.queued} of its tasks wait for a worker. Its last task: ${
       last === null ? "none yet" : html`${opener("job", last.id, last.id)} ${pill(last.status)}`
     }</p>
