@@ -1,6 +1,6 @@
 // What the worker loop (§6.13) keeps by a worker's name in the ledger, and never in a session: the job
 // it holds, a lease that ran out, the visits, and what two processes and a restart see of one another.
-// All under section 7.7. What one step answers is in worker.test.ts.
+// All under §7.7. What one step answers is in worker.test.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { iso } from "../../src/core/index.ts";

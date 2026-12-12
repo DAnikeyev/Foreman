@@ -1,5 +1,5 @@
-// The worker loop (§6.13), call by call: what one step answers, and when it says to stop (section
-// 7.7), and where the budgets of a sitting come from. What the loop keeps by a name, from one call to
+// The worker loop (§6.13), call by call: what one step answers, and when it says to stop
+// (§7.7), and where the budgets of a sitting come from. What the loop keeps by a name, from one call to
 // the next and from one process to the next, is in worker-kept.test.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";

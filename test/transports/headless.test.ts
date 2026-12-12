@@ -1,5 +1,5 @@
 // A headless transport with a fake for the program it starts (§6.12): how it takes a job and starts
-// the child (section 7.7), and what the loop does between two looks. The child is a fake here, and no
+// the child (§7.7), and what the loop does between two looks. The child is a fake here, and no
 // program runs: how the attempt of a job ends is in attempt.test.ts, and a real child in
 // headless-process.test.ts.
 import assert from "node:assert/strict";
