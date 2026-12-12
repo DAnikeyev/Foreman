@@ -18,8 +18,10 @@ import type { FakeClock } from "./clock.ts";
 export const FAKE_WORKER: string = join(dirname(fileURLToPath(import.meta.url)), "fake-worker.ts");
 
 export function makeTempDir(prefix: string): string {
-  // The real path: a context keeps the real path of its root, and the two are then the same text.
-  return realpathSync(mkdtempSync(join(tmpdir(), prefix.endsWith("-") ? prefix : `${prefix}-`)));
+  // The real path, as the kernel makes one: a context keeps the real path of its root, and the two are then
+  // the same text. The system's own spelling: where a folder has a short name beside its long one, as the
+  // temporary files of a Windows machine that runs the suite unattended do, the two would differ.
+  return realpathSync.native(mkdtempSync(join(tmpdir(), prefix.endsWith("-") ? prefix : `${prefix}-`)));
 }
 
 /** Removes a folder and what is in it, trying again for Windows: about three seconds at the most, and then it throws and says what to close. */

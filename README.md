@@ -102,7 +102,7 @@ To watch work happen again: turn a role's schedule on (`foreman timer on role:re
 npm run check
 ```
 
-type-checks, runs the tests (about 820), builds to `dist/`, then packs the result and installs the tarball into a scratch folder to prove the compiled package works on its own. Requires Node 24 or newer.
+type-checks, runs the tests (about 820), builds to `dist/`, then packs the result and installs the tarball into a scratch folder to prove the compiled package works on its own. Requires Node 24 or newer. CI runs the same check on Linux, Windows and macOS for every pull request and for every push to `main`.
 
 ## License
 
