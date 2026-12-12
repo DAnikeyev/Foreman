@@ -1127,7 +1127,7 @@ A handler is module code: it has no import of Foreman at runtime (§4, D28), so 
 
 Without `parent` the caller is the operator, and nothing is checked. With `parent` and without `as`: `{parent} needs --as: the worker that holds it` (400).
 
-**What follows.** A parent that becomes `cancelled` takes its children with it (§6.2.9). Version 0 has no "wait for the children": the manager reads their reports in its next task.
+**What follows.** A parent that becomes `cancelled` takes its children with it (§6.2.9). Version 0 has no "wait for the children": the manager reads their reports in its next task. The design of that waiting — a reading task the kernel queues when the last child has ended — is in `docs/FAN-OUT.md`, with what a fan-out costs.
 
 **The limit.** The check is a guardrail, not a wall: every command runs as the same user, and a worker that leaves out `--parent` is indistinguishable from the operator. Authority is scoped by the prompt (§6.6.5) and made visible by the board, which shows a delegated task's parent.
 
@@ -4259,6 +4259,8 @@ This area has no declarations and no exports.
 | `README.md` | What Foreman is, its status, the quick start, a map of the docs, development, the license |
 | `docs/COMPANY-GUIDE.md` | How to run a company: the files of §6.5, a role and its charter, a pipeline, a transport, a module, the console |
 | `docs/ARCHITECTURE.md` | This document: the architecture of the code that is here |
+| `docs/COMPARISON.md` | Foreman beside its neighbours on the same questions, every row with the page it was read from |
+| `docs/FAN-OUT.md` | What a fan-out costs, the rule to decide it by, and the design of the reading task on the queue: a design, of which nothing is built |
 
 **The quick start** in `README.md` is what a newcomer runs alone in five minutes, each step one command, and each command was run before it was written there: install from a clone (`npm install`, `npm run build`, and the command on the path with `npm link`, or `node dist/cli/main.js`), a copy of `examples/research-desk`, `foreman doctor`, the example's fake transport in force before the server starts, `foreman start`, `foreman run start` with the run waiting at the gate, `foreman run continue`, `foreman stop`. It says in one line what the process never does (§1.1), and it names the example folder.
 
