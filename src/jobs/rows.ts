@@ -274,18 +274,21 @@ export interface ReadyRow {
   id: string;
   kind: JobKind;
   origin: JobOrigin;
+  /** The role of the job; null for a to-do, which is never ready (§6.1). */
+  role: string | null;
   createdAt: string;
   availableAt: string;
 }
 
 /** The jobs that are ready at `at` (§6.2.4): queued, and not before that moment. A to-do is never queued. */
 export function readyJobs(ledger: Ledger, role: string | undefined, at: string): ReadyRow[] {
-  // Light on purpose: a look reads every ready row, and the prompt of one is read only when it is taken.
-  const sql = `SELECT id, kind, origin, createdAt, availableAt FROM jobs WHERE status = 'queued' AND availableAt IS NOT NULL AND availableAt <= ?${role === undefined ? "" : " AND role = ?"}`;
+  // Light on purpose: a look reads every ready row, and the prompt of one is read only when it is taken. The role is read for a transport that serves some roles and not others (§6.12).
+  const sql = `SELECT id, kind, origin, role, createdAt, availableAt FROM jobs WHERE status = 'queued' AND availableAt IS NOT NULL AND availableAt <= ?${role === undefined ? "" : " AND role = ?"}`;
   return query(ledger, sql, role === undefined ? [at] : [at, role]).map((row) => ({
     id: String(row.id),
     kind: row.kind as JobKind,
     origin: row.origin as JobOrigin,
+    role: textOf(row.role) ?? null,
     createdAt: String(row.createdAt),
     availableAt: String(row.availableAt),
   }));

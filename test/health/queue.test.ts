@@ -17,6 +17,7 @@ test("1. an empty company and an empty queue: status is ok and there are no find
     status: "ok",
     findings: [],
     transport: null,
+    transports: [],
     queue: { ready: 0, leased: 0, parked: 0, oldestReady: null },
     workers: { known: 0, lastVisitAt: null },
     runs: { queued: 0, running: 0, waiting: 0 },

@@ -81,6 +81,7 @@ export async function createHttp(ctx: Ctx, options: HttpOptions): Promise<HttpHa
     settings: readSettings(ctx.ledger, options.settingsSections),
     health: options.views.health(),
     transport: options.views.transport(),
+    transports: options.views.transports(),
     app: self(),
     settingsSections: options.settingsSections,
     slices: options.slices,

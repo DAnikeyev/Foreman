@@ -121,7 +121,7 @@ test("19. a card whose id is twice, and a slice whose id is a kernel key or twic
   const cases: [string, Partial<HttpOptions>, RegExp][] = [
     ["a card twice", { cards: [card("board"), card("board")] }, /^the card "board" is registered twice$/],
     ["a card id of another shape", { cards: [card("Board")] }, /^a card id must match \^\[a-z\]\[a-z0-9-\]\*\$ \(got "Board"\)$/],
-    ["a slice under a key of the kernel", { slices: [slice("jobs")] }, /^the slice "jobs" takes a key of the kernel: the keys now, app, company, settings, health, jobs, runs, roles, timers, transport, workers, events and cards are the kernel's$/],
+    ["a slice under a key of the kernel", { slices: [slice("jobs")] }, /^the slice "jobs" takes a key of the kernel: the keys now, app, company, settings, health, jobs, runs, roles, timers, transport, transports, workers, events and cards are the kernel's$/],
     ["a slice under the last key of the kernel", { slices: [slice("cards")] }, /^the slice "cards" takes a key of the kernel/],
     ["a slice under the answer's own field", { slices: [slice("ok")] }, /^the slice "ok" takes the name of the answer's own field/],
     ["a slice twice", { slices: [slice("one"), slice("one")] }, /^the slice "one" is registered twice$/],

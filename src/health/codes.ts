@@ -9,6 +9,7 @@ export const HEALTH_CODES: { code: string; severity: Severity; doctorOnly: boole
   { code: "config.invalid", severity: "problem", doctorOnly: false },
   { code: "ledger.locked", severity: "problem", doctorOnly: true },
   { code: "transport.unknown", severity: "problem", doctorOnly: false },
+  { code: "transport.unstarted", severity: "problem", doctorOnly: false },
   { code: "worker.absent", severity: "problem", doctorOnly: false },
   { code: "job.stuck", severity: "problem", doctorOnly: false },
   { code: "run.ownerless", severity: "problem", doctorOnly: false },

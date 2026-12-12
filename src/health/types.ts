@@ -17,13 +17,23 @@ export interface TransportReport {
   lastError: string | null;
 }
 
+/** One transport the server here runs, and the roles whose jobs it serves (§6.12). */
+export interface TransportRun extends TransportReport {
+  /** Whether it is the one in force: the first of the transports the server here runs. */
+  inForce: boolean;
+  /** The roles whose jobs it serves, in the order of `roles.json`: those that name it and, for the one in force, those that name none. */
+  roles: string[];
+}
+
 export interface Health {
   /** "problem" with a problem, else "warning" with a warning, else "ok". */
   status: "ok" | "warning" | "problem";
   /** The problems first, then the warnings, then the informations; in the order of the codes. */
   findings: Finding[];
-  /** Null when no server runs here. */
+  /** The transport in force; null when no server runs here. */
   transport: TransportReport | null;
+  /** Every transport the server here runs, the one in force first; empty when no server runs here. */
+  transports: TransportRun[];
   queue: {
     ready: number;
     leased: number;
@@ -51,6 +61,11 @@ export interface HealthInput {
   registeredTransports: string[];
   /** The state of the transport in force; null when no server runs here. */
   transport: TransportReport | null;
+  /**
+   * §6.12: every transport the server here runs, the one in force first. Undefined when no server
+   * runs here, and then nothing is said of a transport nobody started.
+   */
+  transports?: readonly TransportReport[];
   /** The ids of the runs the server here follows: their owner is alive. */
   following: string[];
   /** The roles that have a validator of their own. */

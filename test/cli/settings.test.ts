@@ -128,7 +128,7 @@ test("27. while a server of the company answers, settings set says of a field a 
   const set = await r.run("settings", "set", "transport", '{"id":"bridge"}');
   assert.equal(set.code, 0, set.raw);
   assert.equal((set.line.settings as Settings).transport.id, "bridge", "the setting is the new one");
-  assert.equal(set.line.note, "The transport in force changes at the next start of the server: the one it started with goes on until then.");
+  assert.equal(set.line.note, "The transport in force changes at the next start of the server: the one it started with goes on until then. A transport that a role comes to name is started at the next start too.");
   // The sentence is the field's own, the one the page shows beside the field.
   assert.equal(set.line.note, transportSettings(() => true).fields[0].whileRunning);
   // Of a module's section: said for the field the patch names, and for that one alone.

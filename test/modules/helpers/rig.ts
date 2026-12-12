@@ -68,6 +68,8 @@ export interface RigOptions {
   modules?: Module[];
   /** What the server is told of the transport in force: the bridge's own state, which started nothing, unless given. A test gives a state as a worker's exit leaves it. */
   transport?: () => TransportState;
+  /** What the server is told of every transport it runs, the one in force first (§6.12): the one `transport` gives alone, unless given. */
+  transports?: () => TransportState[];
 }
 
 export interface Rig {
@@ -118,13 +120,15 @@ interface Wiring {
   settings(): Settings;
   health(): Health;
   transport: () => TransportState;
+  /** Every transport the server runs, the one in force first. */
+  running(): TransportState[];
   workers(): WorkerView[];
   usage(filter: { days: number }): UsageSummary;
   stops(): number;
 }
 
 /** Makes the company, registers the kernel's modules and the timers of the roles and of the routine as a composition root does, and listens on any free port. `server.port` is 0: no test asks a port of the machine. */
-async function wire(ctx: Ctx, modules: readonly Module[], given?: () => TransportState): Promise<Wiring> {
+async function wire(ctx: Ctx, modules: readonly Module[], given?: Pick<RigOptions, "transport" | "transports">): Promise<Wiring> {
   const timers = createTimers(ctx);
   const validators = createValidatorRegistry();
   const handlers = createReportHandlers();
@@ -155,7 +159,9 @@ async function wire(ctx: Ctx, modules: readonly Module[], given?: () => Transpor
   const settings = (): Settings => readSettings(ctx.ledger, sections);
   const bridge = createBridgeTransport().start({ ctx, queue });
   // What is said of the transport in force: the bridge's own state, which started nothing, unless the test gives one.
-  const transport = given ?? ((): TransportState => bridge.state());
+  const transport = given?.transport ?? ((): TransportState => bridge.state());
+  // Every transport the server is said to run: the one in force alone, unless the test gives more (§6.12).
+  const running = given?.transports ?? ((): TransportState[] => [transport()]);
   const health = (): Health =>
     assessHealth(
       ctx,
@@ -164,6 +170,7 @@ async function wire(ctx: Ctx, modules: readonly Module[], given?: () => Transpor
         transportId: String(settings().transport.id),
         registeredTransports: transports.ids(),
         transport: transport(),
+        transports: running(),
         following: [],
         validated: validators.roles(),
         configs: [
@@ -186,7 +193,7 @@ async function wire(ctx: Ctx, modules: readonly Module[], given?: () => Transpor
     cards: [...registry.cards],
     slices: [...registry.slices],
     settingsSections: sections,
-    views: { health, transport, workers, usage },
+    views: { health, transport, transports: running, workers, usage },
     // The stop is counted and not made: the server of a test goes on answering.
     actions: {
       wake: () => undefined,
@@ -198,7 +205,7 @@ async function wire(ctx: Ctx, modules: readonly Module[], given?: () => Transpor
     lookMs: 20,
     pingMs: 80,
   });
-  return { ctx, queue, timers, registry, transports, sections, handle, settings, health, transport, workers, usage, stops: () => stopped };
+  return { ctx, queue, timers, registry, transports, sections, handle, settings, health, transport, running, workers, usage, stops: () => stopped };
 }
 
 /** Makes a company with two roles and a pipeline and starts the page on it. */
@@ -210,10 +217,10 @@ export async function rig(t: TestContext, options: RigOptions = {}): Promise<Rig
     ...options.world,
     company: { server: { port: 0 }, ...options.world?.company },
   });
-  const { modules = [], transport } = options;
+  const { modules = [] } = options;
   let current: Wiring;
   try {
-    current = await wire(world.ctx, modules, transport);
+    current = await wire(world.ctx, modules, options);
   } catch (error) {
     // A server that was refused leaves its company closed: Windows removes no ledger that is open.
     await world.close();
@@ -236,6 +243,7 @@ export async function rig(t: TestContext, options: RigOptions = {}): Promise<Rig
       settings: current.settings(),
       health: current.health(),
       transport: current.transport(),
+      transports: current.running(),
       app: { pid: process.pid, startedAt: iso(current.ctx.clock()), uptimeSeconds: 0, root: current.ctx.root, version: VERSION },
       settingsSections: current.sections,
       slices: [...current.registry.slices],
@@ -297,7 +305,7 @@ export async function rig(t: TestContext, options: RigOptions = {}): Promise<Rig
     state: async () => json(await request(current.handle.port, "GET", "/api/state")) as StateDocument,
     restart: async () => {
       await current.handle.close();
-      current = await wire(world.reopen(), modules, transport);
+      current = await wire(world.reopen(), modules, options);
     },
     close,
   };

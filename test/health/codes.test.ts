@@ -4,11 +4,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { HEALTH_CODES } from "../../src/health/index.ts";
 
-test("20. HEALTH_CODES has the seventeen codes of §6.20, in its order", () => {
+test("20. HEALTH_CODES has the eighteen codes of §6.20, in its order", () => {
   assert.deepEqual(HEALTH_CODES, [
     { code: "config.invalid", severity: "problem", doctorOnly: false },
     { code: "ledger.locked", severity: "problem", doctorOnly: true },
     { code: "transport.unknown", severity: "problem", doctorOnly: false },
+    { code: "transport.unstarted", severity: "problem", doctorOnly: false },
     { code: "worker.absent", severity: "problem", doctorOnly: false },
     { code: "job.stuck", severity: "problem", doctorOnly: false },
     { code: "run.ownerless", severity: "problem", doctorOnly: false },
@@ -25,7 +26,7 @@ test("20. HEALTH_CODES has the seventeen codes of §6.20, in its order", () => {
     { code: "role.no-validator", severity: "info", doctorOnly: false },
   ]);
   // No code twice, and the table itself goes from the problems through the warnings to the informations: a finding put by its code keeps that order.
-  assert.equal(new Set(HEALTH_CODES.map((one) => one.code)).size, 17);
+  assert.equal(new Set(HEALTH_CODES.map((one) => one.code)).size, 18);
   const rank = { problem: 0, warning: 1, info: 2 };
   const ranks = HEALTH_CODES.map((one) => rank[one.severity]);
   assert.deepEqual(ranks, [...ranks].sort((a, b) => a - b));

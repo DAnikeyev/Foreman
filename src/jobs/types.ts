@@ -102,6 +102,10 @@ export interface LeaseOptions {
   worker: string;
   role?: string;
   kind?: "tick" | "task";
+  /** §6.12: only the jobs of these roles. An empty list leases nothing. */
+  roles?: readonly string[];
+  /** §6.12: no job of these roles. */
+  exceptRoles?: readonly string[];
 }
 
 export interface JobFilter {
