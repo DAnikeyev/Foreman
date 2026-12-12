@@ -63,8 +63,8 @@ of both, `timingSafeEqual` of the digests (§6.17).
   event `trigger.refused` a minute for a trigger at the most, so that a stranger cannot fill the log.
 
 **2. A change under the root.** Every second the kernel walks the folders that change triggers name, as the write-set
-check walks the folders of a job (§6.2.8): each file by its size and by the moment it was last written. It tells the door
-the paths whose stamp moved. It is a walk and not `fs.watch`, of which Node says that it is "not 100% consistent across
+check walks the folders of a job (§6.2.8): each file by its size, its moment and, where it is small enough, a digest of
+its content. It tells the door the paths whose stamp moved. It is a walk and not `fs.watch`, of which Node says that it is "not 100% consistent across
 platforms", that watching "can be unreliable, and in some cases impossible, on network file systems", and that the name
 of the file "is not always guaranteed to be provided".
 

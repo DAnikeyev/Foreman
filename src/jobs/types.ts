@@ -203,6 +203,8 @@ export interface Queue {
 export interface Stamp {
   size: number;
   mtimeMs: number;
+  /** A digest of the content of the file. Absent where the look did not read it by content: a file too large, one met past what a look reads, or one the disk would not read (§6.2.8). */
+  hash?: string;
 }
 
 /** The files that stood in the folders looked at, by their path relative to the root. */
@@ -214,6 +216,8 @@ export interface LookDisk {
   open(folder: string): Dir;
   /** What stands at a file. Throws when it is not to be looked at. */
   stamp(file: string): Stamp;
+  /** The content of a file, to digest it. Throws when it is not to be read. */
+  read(file: string): Uint8Array;
 }
 
 /** A file of the folders looked at that is not as the lease found it. `added`: nothing stood there at the lease. */
@@ -221,4 +225,6 @@ export interface Changed {
   /** Relative to the root, forward slashes. */
   path: string;
   added: boolean;
+  /** Whether the lease read it by content: then putting it back as it was clears the refusal. */
+  byContent: boolean;
 }

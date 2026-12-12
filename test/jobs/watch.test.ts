@@ -9,8 +9,8 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { changeSettings, ConfigError, Refusal, tx } from "../../src/core/index.ts";
-import { changedOutside, createQueue, look } from "../../src/jobs/index.ts";
-import type { Job } from "../../src/jobs/index.ts";
+import { changedOutside, createQueue, look, MOST_READ_FILE, MOST_READ_TOTAL } from "../../src/jobs/index.ts";
+import type { Job, Reads, Snapshot } from "../../src/jobs/index.ts";
 import { WORKER_SETTINGS, writesAreChecked } from "../../src/transports/index.ts";
 import { refusal } from "../core/helpers/check.ts";
 import { MINUTE, refused, rig } from "./helpers/queue.ts";
@@ -46,9 +46,13 @@ const listed = (files: string, more: number): string => `${files}${more > 0 ? ` 
 const added = (job: Job, files: string, more = 0): string =>
   `${job.id} is not accepted: ${CHANGED}: ${listed(files, more)}. Take ${more > 0 || files.includes(", ") ? "them" : "it"} away, then report again`;
 
-/** The refusal once a file that stood there was rewritten or taken away: it cannot be put back by hand. */
+/** The refusal once a file that stood there was rewritten or taken away, read by content at the lease: put back as it was, it is no change. */
 const moved = (job: Job, files: string, more = 0): string =>
-  `${job.id} is not accepted: ${CHANGED}: ${listed(files, more)}. Take away what is new, then report again; a file that was rewritten or taken away cannot be put back by hand, for its moment is the clock's: fail the attempt (foreman tick done ${job.id} --fail "the reason, in one line"), and the next one is held to what stands at its lease`;
+  `${job.id} is not accepted: ${CHANGED}: ${listed(files, more)}. Take away what is new, put back what was rewritten or taken away as it was, then report again`;
+
+/** The same refusal where a file is not read by content: that one cannot be put back by hand, and the attempt is failed. */
+const unread = (job: Job, files: string, more = 0): string =>
+  `${job.id} is not accepted: ${CHANGED}: ${listed(files, more)}. Take away what is new, put back what was rewritten or taken away as it was, then report again; a file the check does not read by content cannot be put back by hand, for its moment is the clock's: fail the attempt (foreman tick done ${job.id} --fail "the reason, in one line"), and the next one is held to what stands at its lease`;
 
 test("a file added in the folder of a job's files while it is held, which the job does not name: the report is refused and names it; the job keeps its attempt, and the report is accepted once the file is gone", async (t) => {
   const r = rig(t);
@@ -77,7 +81,7 @@ test("a file added in the folder of a job's files while it is held, which the jo
   assert.equal(kept(r, job.id), undefined, "the snapshot went with the attempt");
 });
 
-test("a file of the folder rewritten while the job is held is refused by its size or by its moment alone; one taken away too; a change elsewhere is not looked at", async (t) => {
+test("a file of the folder rewritten while the job is held is refused, by its size or by its content; one taken away too; put back as it was, it is no change; a change elsewhere is not looked at", async (t) => {
   // By its size.
   const size = rig(t);
   put(size, `${FOLDER}/old.md`, "Old.\n");
@@ -87,7 +91,7 @@ test("a file of the folder rewritten while the job is held is refused by its siz
   put(size, `${FOLDER}/old.md`, "Rewritten, and longer than it was.\n");
   await refused(() => size.queue.complete(first.id, first.writes[0]), 409, moved(first, `${FOLDER}/old.md`));
 
-  // By its moment: written again to the same size, after a moment that is long past.
+  // By its content alone: written again to the same size, and given back the moment it had at the lease. By its size and its moment it is as it stood.
   const moment = rig(t);
   const standing = put(moment, `${FOLDER}/old.md`, "Old.\n");
   const past = new Date("2020-01-01T00:00:00.000Z");
@@ -96,6 +100,7 @@ test("a file of the folder rewritten while the job is held is refused by its siz
   moment.queue.leaseNext({ worker: "ann" });
   moment.write(second);
   put(moment, `${FOLDER}/old.md`, "New.\n");
+  utimesSync(standing, past, past);
   await refused(() => moment.queue.complete(second.id, second.writes[0]), 409, moved(second, `${FOLDER}/old.md`));
 
   // Taken away.
@@ -106,11 +111,11 @@ test("a file of the folder rewritten while the job is held is refused by its siz
   gone.write(third);
   take(was);
   await refused(() => gone.queue.complete(third.id, third.writes[0]), 409, moved(third, `${FOLDER}/old.md`));
-  // Put back with what it held, it is refused still: a file is known by its size and the moment it was last written, and that moment is another now. The message says what to do.
+  // Put back with what it held, and with another moment: no change, and the report is accepted. The file is known by its content.
   put(gone, `${FOLDER}/old.md`);
   const again = new Date("2030-01-01T00:00:00.000Z");
   utimesSync(was, again, again);
-  await refused(() => gone.queue.complete(third.id, third.writes[0]), 409, moved(third, `${FOLDER}/old.md`));
+  assert.equal((await gone.queue.complete(third.id, third.writes[0])).status, "done", "put back as it was");
 
   // A change somewhere else of the root is not looked at: the check is of the folders of the job's files alone.
   const elsewhere = rig(t);
@@ -121,6 +126,90 @@ test("a file of the folder rewritten while the job is held is refused by its siz
   put(elsewhere, "company/notes.md", "Edited by the operator while the job was held.\n");
   put(elsewhere, "company/config/roles.json", "{}");
   assert.equal((await elsewhere.queue.complete(fourth.id, fourth.writes[0])).status, "done");
+});
+
+test("one file, and the rule: by its content where both looks read it, and by its size and its moment where either did not", (t) => {
+  const r = rig(t);
+  const root = r.world.root;
+  const path = `${FOLDER}/old.md`;
+  const file = put(r, path, "Old.\n");
+  const now = statSync(file);
+  const asLooked = look(root, [FOLDER], [], 5000)?.[path];
+  assert.equal(typeof asLooked?.hash, "string", "the look keeps a digest of a file small enough");
+  const digest = asLooked?.hash ?? "";
+  const named = [`${FOLDER}/named.md`];
+  const at = (stamp: { size: number; mtimeMs: number; hash?: string }): string[] => changedOutside({ [path]: stamp }, root, named, []).map((one) => `${one.path}: ${one.added ? "added" : one.byContent ? "by content" : "unread"}`);
+  // Both read: the content alone says, whatever the moment is.
+  assert.deepEqual(at({ size: now.size, mtimeMs: 1, hash: digest }), [], "another moment, the same content: no change");
+  assert.deepEqual(at({ size: now.size, mtimeMs: now.mtimeMs, hash: `${digest.slice(0, -1)}${digest.at(-1) === "0" ? "1" : "0"}` }), [`${path}: by content`], "the same size and the same moment, another content: changed");
+  // Either unread: the size and the moment say, as they did before there were digests.
+  assert.deepEqual(at({ size: now.size, mtimeMs: now.mtimeMs }), [], "unread at the lease, as it stands: no change");
+  assert.deepEqual(at({ size: now.size, mtimeMs: 1 }), [`${path}: unread`], "unread at the lease, another moment: changed");
+  assert.deepEqual(at({ size: now.size + 1, mtimeMs: now.mtimeMs, hash: digest }), [], "a digest of the same content, and another size: no change — it cannot stand so, and the content is what is read");
+  // Gone at the report.
+  take(file);
+  assert.deepEqual(changedOutside({ [path]: { size: now.size, mtimeMs: now.mtimeMs, hash: digest } }, root, named, []), [{ path, added: false, byContent: true }]);
+  assert.deepEqual(changedOutside({ [path]: { size: now.size, mtimeMs: now.mtimeMs } }, root, named, []), [{ path, added: false, byContent: false }]);
+});
+
+test("a file too large to be read by content is compared as it was, by its size and by its moment: put back as it was, it is refused still, and the message says to fail the attempt", async (t) => {
+  const r = rig(t);
+  const path = `${FOLDER}/big.md`;
+  const big = "x".repeat(MOST_READ_FILE + 1);
+  const file = put(r, path, big);
+  put(r, `${FOLDER}/small.md`);
+  const job = r.task();
+  r.queue.leaseNext({ worker: "ann" });
+  r.write(job);
+  const keptFiles = JSON.parse(kept(r, job.id) ?? "{}").files as Record<string, { hash?: string }>;
+  assert.equal(keptFiles[path]?.hash, undefined, "too large to be read: no digest");
+  assert.equal(typeof keptFiles[`${FOLDER}/small.md`]?.hash, "string", "and one of a file small enough, met after it");
+  put(r, path, `${big}y`);
+  await refused(() => r.queue.complete(job.id, job.writes[0]), 409, unread(job, path));
+  // Put back as it was: its moment is another now, and there is no content to know it by.
+  put(r, path, big);
+  utimesSync(file, new Date("2030-01-01T00:00:00.000Z"), new Date("2030-01-01T00:00:00.000Z"));
+  await refused(() => r.queue.complete(job.id, job.writes[0]), 409, unread(job, path));
+});
+
+test("what a look reads: the most a file may weigh, and the most every file together may; past either, a file is known by its size and its moment", (t) => {
+  const r = rig(t);
+  const root = r.world.root;
+  put(r, `${FOLDER}/a.md`, "aaaa");
+  put(r, `${FOLDER}/b.md`, "bbbb");
+  put(r, `${FOLDER}/c.md`, "cc");
+  // a, b and c weigh 4, 4 and 2. How many are read does not depend on the order the disk names them in.
+  const read = (reads: Reads): number => Object.values(look(root, [FOLDER], [], 5000, undefined, reads) ?? {}).filter((stamp) => stamp.hash !== undefined).length;
+  const digests = (reads: Reads): (string | undefined)[] => ["a", "b", "c"].map((name) => look(root, [FOLDER], [], 5000, undefined, reads)?.[`${FOLDER}/${name}.md`]?.hash);
+  assert.deepEqual([MOST_READ_FILE, MOST_READ_TOTAL], [1_048_576, 16_777_216], "the mosts §6.2.8 names: a mebibyte a file, and sixteen a look");
+  assert.equal(read({ file: 4, total: 10 }), 3, "every file within both mosts is read");
+  assert.equal(read({ file: 4, total: 4 }), 1, "past what the look reads together, the files met later are not");
+  assert.equal(read({ file: 4, total: 6 }), 2, "a file that does not fit in what is left is not, and a smaller one met after it is");
+  assert.deepEqual(digests({ file: 3, total: 100 }).map((one) => typeof one), ["undefined", "undefined", "string"], "a file over the most a file may weigh is not, and a smaller one met after it is");
+  // The stamp itself is as it was, with or without a digest.
+  const a = statSync(join(root, ...`${FOLDER}/a.md`.split("/")));
+  const looked = look(root, [FOLDER], [], 5000, undefined, { file: 4, total: 6 })?.[`${FOLDER}/a.md`];
+  assert.deepEqual([looked?.size, looked?.mtimeMs], [a.size, a.mtimeMs]);
+});
+
+test("a snapshot kept before there were digests: its files are known by their size and their moment, and the message says so", async (t) => {
+  const r = rig(t);
+  const path = `${FOLDER}/old.md`;
+  const file = put(r, path, "Old.\n");
+  // A moment the clock keeps whole, so that the file can be given it again.
+  const at = new Date("2030-01-01T00:00:00.000Z");
+  utimesSync(file, at, at);
+  const was = statSync(file);
+  const job = r.task();
+  r.queue.leaseNext({ worker: "ann" });
+  r.write(job);
+  writeFileSync(join(r.world.ctx.paths.watch, `${job.id}.json`), JSON.stringify({ job: job.id, attempt: 1, files: { [path]: { size: was.size, mtimeMs: was.mtimeMs } } }));
+  // Another content, another moment: refused, and it cannot be put back by hand to the check's eye.
+  put(r, path, "New.\n");
+  await refused(() => r.queue.complete(job.id, job.writes[0]), 409, unread(job, path));
+  // The same size and the same moment: as it stood, to a snapshot without a digest.
+  utimesSync(file, at, at);
+  assert.equal((await r.queue.complete(job.id, job.writes[0])).status, "done");
 });
 
 test("the files the job names are not refused, whoever wrote them; and nor are those of a job that runs beside it", async (t) => {
@@ -381,7 +470,7 @@ test("more around the files at the report than a snapshot keeps: nothing is comp
   put(r, `${FOLDER}/a.md`);
   // One more than the most: the look at the report is given up, where a file added would be refused.
   assert.deepEqual(changedOutside(before ?? {}, root, [`${FOLDER}/b.md`], [], [], 2), []);
-  assert.deepEqual(changedOutside(before ?? {}, root, [`${FOLDER}/b.md`], [], [], 5000), [{ path: `${FOLDER}/a.md`, added: true }]);
+  assert.deepEqual(changedOutside(before ?? {}, root, [`${FOLDER}/b.md`], [], [], 5000), [{ path: `${FOLDER}/a.md`, added: true, byContent: false }]);
   // Nothing to leave out safely is no look at all.
   assert.deepEqual(changedOutside(before ?? {}, root, [`${FOLDER}/b.md`], null, [], 5000), []);
 });
@@ -415,7 +504,7 @@ test("a folder the disk will not open, or a file it will not size: the look is g
   const root = r.world.root;
   put(r, `${FOLDER}/a.md`);
   put(r, `${FOLDER}/inner/b.md`);
-  const real: { open(folder: string): Dir; stamp(file: string): { size: number; mtimeMs: number } } = { open: opendirSync, stamp: statSync };
+  const real: { open(folder: string): Dir; stamp(file: string): { size: number; mtimeMs: number }; read(file: string): Uint8Array } = { open: opendirSync, stamp: statSync, read: readFileSync };
   const said = (code: string): NodeJS.ErrnoException => Object.assign(new Error(code), { code });
   const busy: typeof real = {
     ...real,
@@ -433,6 +522,18 @@ test("a folder the disk will not open, or a file it will not size: the look is g
     },
   };
   assert.equal(look(root, [FOLDER], [], 5000, locked), null, "a file not to be sized");
+  // A file the disk will not read by content is known by its size and its moment still: the look is kept, and that file alone has no digest.
+  const unread: typeof real = {
+    ...real,
+    read: (file) => {
+      if (file.endsWith("b.md")) throw said("EBUSY");
+      return real.read(file);
+    },
+  };
+  assert.deepEqual(
+    Object.entries(look(root, [FOLDER], [], 5000, unread) ?? {}).map(([path, stamp]) => [path, stamp.size, typeof stamp.hash]),
+    [[`${FOLDER}/a.md`, statSync(join(root, ...`${FOLDER}/a.md`.split("/"))).size, "string"], [`${FOLDER}/inner/b.md`, statSync(join(root, ...`${FOLDER}/inner/b.md`.split("/"))).size, "undefined"]],
+  );
   // A folder that is not there holds nothing still: a job may make it.
   assert.deepEqual(look(root, [`${FOLDER}/made-later`], [], 5000, { ...real, open: () => { throw said("ENOENT"); } }), {});
 });
