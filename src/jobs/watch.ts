@@ -8,14 +8,30 @@
 // once the end of its attempt has stood in the ledger, and read by nothing but the report of that job.
 // A job without one is not held to the check — one leased before this was built, one around whose files
 // the disk would not say, or one around which there is more than a snapshot keeps.
-import { mkdirSync, opendirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, opendirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { inside, isRecord, readJsonFile, samePath, toRelative } from "../core/index.ts";
 import type { Ctx } from "../core/index.ts";
-import type { Changed, Job, LookDisk, Snapshot } from "./types.ts";
+import type { Changed, Job, LookDisk, Snapshot, Stamp } from "./types.ts";
 
 /** The most files a snapshot keeps. Around more than that the check is given up for the job. */
 export const MOST_STAMPED = 5000;
+/** The most a file may weigh to be read by content: a larger one is known by its size and its moment alone. */
+export const MOST_READ_FILE = 1_048_576;
+/** The most a look reads by content, every file together: past it, the files met later are known by their size and their moment. */
+export const MOST_READ_TOTAL = 16_777_216;
+/** The characters a digest is kept in: the first 16 bytes of SHA-256, which no two files of a company share by chance. */
+const DIGEST_CHARS = 32;
+
+/** What a look reads by content: the most a file may weigh, and the most every file together may. */
+export interface Reads {
+  file: number;
+  total: number;
+}
+
+/** What a look reads unless a test says another: §6.2.8. */
+const MOST_READ: Reads = Object.freeze({ file: MOST_READ_FILE, total: MOST_READ_TOTAL });
 /** The most files a refusal names; the rest are counted. */
 export const MOST_NAMED = 5;
 
@@ -27,7 +43,10 @@ export function foldersOf(writes: readonly string[]): string[] {
 const disk: LookDisk = {
   open: (folder) => opendirSync(folder),
   stamp: (file) => statSync(file),
+  read: (file) => readFileSync(file),
 };
+
+const digest = (content: Uint8Array): string => createHash("sha256").update(content).digest("hex").slice(0, DIGEST_CHARS);
 
 /** The look was given up: there is more than a snapshot keeps. */
 const GIVEN_UP: unique symbol = Symbol("given up");
@@ -61,10 +80,12 @@ const namedIn = (skipped: readonly string[], name: string): boolean => skipped.s
  * for then nothing can be left out safely. A link is never followed, and a folder the disk says is not
  * inside the root ends the look.
  */
-export function look(root: string, folders: readonly string[], skipped: readonly string[] | null = [], most: number = MOST_STAMPED, ask: LookDisk = disk): Snapshot | null {
+export function look(root: string, folders: readonly string[], skipped: readonly string[] | null = [], most: number = MOST_STAMPED, ask: LookDisk = disk, reads: Reads = MOST_READ): Snapshot | null {
   if (skipped === null) return null;
   const files: Snapshot = {};
   let count = 0;
+  /** What the look has read by content so far, in bytes. */
+  let read = 0;
   /** The folders looked at already, as the disk names them: one named twice, or nested in another that was walked, is looked at once. */
   const seen = new Set<string>();
   const walk = (real: string, named: string): void => {
@@ -91,7 +112,18 @@ export function look(root: string, folders: readonly string[], skipped: readonly
         } else if (entry.isFile()) {
           count += 1;
           if (count > most) throw GIVEN_UP;
-          files[path] = ask.stamp(join(real, entry.name));
+          const file = join(real, entry.name);
+          const stamp = ask.stamp(file);
+          files[path] = stamp;
+          // Read by content what is small enough, and as much of it as a look reads (§6.2.8): a file put back as it was is then no change, whatever its moment is now.
+          if (stamp.size <= reads.file && read + stamp.size <= reads.total) {
+            try {
+              files[path] = { ...stamp, hash: digest(ask.read(file)) };
+              read += stamp.size;
+            } catch {
+              // Not to be read, now: known by its size and its moment, as a larger one is.
+            }
+          }
         }
       }
     } finally {
@@ -150,7 +182,9 @@ export function readWatch(watch: string, job: Job): Snapshot | undefined {
   if (!isRecord(kept) || kept.attempt !== job.attempts || !isRecord(kept.files)) return undefined;
   const files: Snapshot = {};
   for (const [path, stamp] of Object.entries(kept.files)) {
-    if (isRecord(stamp) && typeof stamp.size === "number" && typeof stamp.mtimeMs === "number") files[path] = { size: stamp.size, mtimeMs: stamp.mtimeMs };
+    if (!isRecord(stamp) || typeof stamp.size !== "number" || typeof stamp.mtimeMs !== "number") continue;
+    // A digest is kept where the snapshot has one: one kept before there were any has none, and its files are known by their size and their moment.
+    files[path] = typeof stamp.hash === "string" ? { size: stamp.size, mtimeMs: stamp.mtimeMs, hash: stamp.hash } : { size: stamp.size, mtimeMs: stamp.mtimeMs };
   }
   return files;
 }
@@ -173,32 +207,46 @@ export function changedOutside(before: Snapshot, root: string, writes: readonly 
   const after = look(root, foldersOf(writes), skipped, most);
   if (after === null) return [];
   const named = [...writes, ...beside.flat()];
-  const changed = new Map<string, boolean>();
+  const changed = new Map<string, Changed>();
   for (const [path, stamp] of Object.entries(after)) {
     const was = before[path];
-    // A file is known by its size and the moment it was last written, and by nothing else.
-    if (was === undefined) changed.set(path, true);
-    else if (was.size !== stamp.size || was.mtimeMs !== stamp.mtimeMs) changed.set(path, false);
+    if (was === undefined) changed.set(path, { path, added: true, byContent: false });
+    else if (!asItStood(was, stamp)) changed.set(path, { path, added: false, byContent: was.hash !== undefined && stamp.hash !== undefined });
   }
-  for (const path of Object.keys(before)) if (!(path in after)) changed.set(path, false);
-  return [...changed]
-    .map(([path, added]) => ({ path, added }))
+  // Gone at the report: it can be put back as it was where the lease read it by content.
+  for (const path of Object.keys(before)) if (!(path in after)) changed.set(path, { path, added: false, byContent: before[path]?.hash !== undefined });
+  return [...changed.values()]
     .filter((one) => !named.some((other) => samePath(other, one.path)))
     .sort((one, other) => (one.path < other.path ? -1 : one.path > other.path ? 1 : 0));
 }
 
 /**
+ * Whether a file is as it stood at the lease: by its content where both looks read it, and by its
+ * size and its moment where either did not — a file too large to be read, or one met past what the
+ * look reads.
+ */
+function asItStood(was: Stamp, now: Stamp): boolean {
+  if (was.hash !== undefined && now.hash !== undefined) return was.hash === now.hash;
+  return was.size === now.size && was.mtimeMs === now.mtimeMs;
+}
+
+/**
  * What a refusal says of the files that changed, and how it is cleared. A file that is new can be
- * taken away. One that stood at the lease cannot be put back by hand: a file is known by the moment it
- * was last written, and that moment is the clock's. So the attempt is failed, and the next one is held
- * to what stands at its own lease. `fail` is how this company fails an attempt.
+ * taken away. One that stood at the lease is known by its content where the look read it: put back
+ * as it was, it is no change, whatever its moment is now. One the look did not read cannot be put
+ * back by hand, for its moment is the clock's: that attempt is failed, and the next one is held to
+ * what stands at its own lease. `fail` is how this company fails an attempt.
  */
 export function saidOf(changed: readonly Changed[], fail: string): string {
   const paths = changed.map((one) => one.path);
   const more = paths.length - MOST_NAMED;
   const named = `${paths.slice(0, MOST_NAMED).join(", ")}${more > 0 ? ` — and ${more} more` : ""}`;
+  const said = `changed while the job was held, outside the files it names: ${named}.`;
   if (changed.every((one) => one.added)) {
-    return `changed while the job was held, outside the files it names: ${named}. Take ${paths.length === 1 ? "it" : "them"} away, then report again`;
+    return `${said} Take ${paths.length === 1 ? "it" : "them"} away, then report again`;
   }
-  return `changed while the job was held, outside the files it names: ${named}. Take away what is new, then report again; a file that was rewritten or taken away cannot be put back by hand, for its moment is the clock's: fail the attempt (${fail}), and the next one is held to what stands at its lease`;
+  if (changed.every((one) => one.added || one.byContent)) {
+    return `${said} Take away what is new, put back what was rewritten or taken away as it was, then report again`;
+  }
+  return `${said} Take away what is new, put back what was rewritten or taken away as it was, then report again; a file the check does not read by content cannot be put back by hand, for its moment is the clock's: fail the attempt (${fail}), and the next one is held to what stands at its lease`;
 }

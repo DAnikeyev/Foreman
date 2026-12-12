@@ -4,4 +4,5 @@ export type * from "./types.ts";
 
 export { DEFAULT_QUEUE_LIMITS, QUEUE_SETTINGS, backoffMinutes, createValidatorRegistry } from "./registry.ts";
 export { createQueue } from "./queue.ts";
-export { changedOutside, look } from "./watch.ts";
+export type { Reads } from "./watch.ts";
+export { MOST_READ_FILE, MOST_READ_TOTAL, look, changedOutside } from "./watch.ts";
