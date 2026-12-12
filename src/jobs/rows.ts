@@ -110,28 +110,40 @@ export function createSignals(ledger: Ledger): Signals {
     queueMicrotask(look);
   };
 
-  /** What the changes that are open leave for when they have committed. */
+  /** What the changes that are open leave for when they have committed. What is left looks at the ledger before it acts: the transaction of a caller's may still be undone after the change of the queue was told that it had committed. */
   const later: (() => void)[] = [];
 
-  /** Does what was left, once no transaction is open: it is committed then, or it is undone. A transaction of a caller is waited for as a listener is. */
+  /** Does what was left when no transaction is open — it is committed then, or it is undone — and says whether all of it is done. */
+  const doLeft = (): boolean => {
+    if (!ledger.isOpen || later.length === 0) return true;
+    if (ledger.db.isTransaction) return false;
+    for (const one of later.splice(0)) {
+      try {
+        one();
+      } catch (error) {
+        // The change is committed, and what it left is no change: what fails is said, and nothing is made to look refused.
+        process.stderr.write(`what a change of the queue left for after it failed: ${error instanceof Error ? error.message : String(error)}\n`);
+      }
+    }
+    return true;
+  };
+
+  /**
+   * Does what was left, once no transaction is open. The transaction of a change of the queue is over
+   * before its stack is, so then it is done at once. A transaction of a caller's that holds the change
+   * is over by the next microtask when it holds no await; one that holds awaits is looked at again,
+   * turn by turn, as a listener is.
+   */
   const doLater = (): void => {
+    if (doLeft()) return;
     const started = performance.now();
-    const look = (): void => {
-      if (!ledger.isOpen || later.length === 0) return;
-      if (ledger.db.isTransaction) {
-        if (performance.now() - started < PATIENCE_MS) setImmediate(look);
-        return;
-      }
-      for (const one of later.splice(0)) {
-        try {
-          one();
-        } catch (error) {
-          // The change is committed, and what it left is no change: what fails is said, and nothing is made to look refused.
-          process.stderr.write(`what a change of the queue left for after it failed: ${error instanceof Error ? error.message : String(error)}\n`);
-        }
-      }
-    };
-    look();
+    queueMicrotask(() => {
+      const look = (): void => {
+        if (doLeft() || performance.now() - started >= PATIENCE_MS) return;
+        setImmediate(look);
+      };
+      look();
+    });
   };
 
   return {

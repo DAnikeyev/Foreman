@@ -243,7 +243,7 @@ test("the queue of an app holds a report to the write-set check, as worker.check
   await rejection(
     () => app.queue.complete(task.id, task.writes[0] ?? ""),
     "refused",
-    `${task.id} is not accepted: changed while the job was held, outside the files it names: company/reports/writer/notes.md. Put them back as they were, or take away what is new, then report again`,
+    `${task.id} is not accepted: changed while the job was held, outside the files it names: company/reports/writer/notes.md. Take it away, then report again`,
   );
   assert.equal(app.queue.get(task.id)?.status, "leased", "the job keeps its attempt");
   // The page changes the setting through the same sections the app gives (§6.15).

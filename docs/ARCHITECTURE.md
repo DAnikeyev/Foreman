@@ -491,7 +491,7 @@ Nothing is accepted before code has looked at it. In order:
 
 The file of step 2 is the accepted file. The **report** of a job is the first path of `writes`.
 
-**The write-set check** runs once steps 2 to 5 have found nothing, and before the transaction of step 6, while `worker.checkWrites` is on (§6.23). At every lease, once it has committed, the kernel looks at the folders that hold the files of `writes`, and at what is under them, and keeps what stood there — each file by its size and by the moment it was last written — in `{paths.watch}/{jobId}.json`. A link is not followed, and a folder that is one is judged by where the disk says it leads (§7.1). The state folder is left out — a job whose file is in it is held to nothing — and so is `.git` wherever it is, a folder or the file of a worktree. A job whose file is at the root of the company has the whole root around it, less those two: whatever changes anywhere else while it is held refuses its report. At the report it looks again: a file that was written, added or taken away there, which the job does not name, refuses the report — `{id} is not accepted: changed while the job was held, outside the files it names: {paths, at most five, sorted} — and {n} more. Put them back as they were, or take away what is new, then report again` (409, and without ` — and {n} more` when all are named) — and the job stays `leased`, as in step 5. Not the job's to answer for: every path of its `writes`, and every path of `writes` of another job whose attempt was running at any moment since this one started. Nothing is said when there is no snapshot to compare with: a job leased while the check was off, a snapshot kept for another attempt, one that cannot be read, more files around than a snapshot keeps (5000, counted as the look is made), or a look the disk would not let finish — a folder not to be opened, a file not to be sized, a folder of the job's files that leads out of the root. A look is never kept in part: a part would refuse a report for files that never moved. The snapshot goes once the end of its attempt has stood in the ledger, however it ends: a report that an accept step refuses leaves it, and the next report is held to the check still.
+**The write-set check** runs once steps 2 to 5 have found nothing, and before the transaction of step 6, while `worker.checkWrites` is on (§6.23). At every lease, once it has committed — and never inside a transaction, not one of a caller's that holds the lease, as the worker loop's does (§6.13) — the kernel looks at the folders that hold the files of `writes`, and at what is under them, and keeps what stood there — each file by its size and by the moment it was last written, and by nothing else — in `{paths.watch}/{jobId}.json`. A link is not followed, and a folder that is one is judged by where the disk says it leads (§7.1). The state folder is left out — a job whose file is in it is held to nothing — and so is `.git` wherever it is, a folder or the file of a worktree. A job whose file is at the root of the company has the whole root around it, less those two: whatever changes anywhere else while it is held refuses its report. At the report it looks again: a file that was written, added or taken away there, which the job does not name, refuses the report — `{id} is not accepted: changed while the job was held, outside the files it names: {paths, at most five, sorted} — and {n} more. {how it is cleared}` (409, and without ` — and {n} more` when all are named) — and the job stays `leased`, as in step 5. How it is cleared depends on what the files are. When every one is new: `Take {it | them} away, then report again`. When one was rewritten or taken away: `Take away what is new, then report again; a file that was rewritten or taken away cannot be put back by hand, for its moment is the clock's: fail the attempt ({commands.fail}), and the next one is held to what stands at its lease` — a file is known by the moment it was last written, and a file put back has a new one. Not the job's to answer for: every path of its `writes`, and every path of `writes` of another job whose attempt was running at any moment since this one started. Nothing is said when there is no snapshot to compare with: a job leased while the check was off, a snapshot kept for another attempt, one that cannot be read, more files around than a snapshot keeps (5000, counted as the look is made, a file and not a visit), or a look the disk would not let finish — a folder not to be opened, a file not to be sized, a folder of the job's files that leads out of the root. A look is never kept in part: a part would refuse a report for files that never moved. The snapshot goes once the end of its attempt has stood in the ledger, however it ends: a report that an accept step refuses leaves it, and the next report is held to the check still.
 
 The look is of those folders alone. What changes elsewhere of the root is not looked at, and what a person changes in those folders while a job is held is refused the same way: that is what the setting is for. (D92)
 
@@ -2521,6 +2521,32 @@ export interface Queue {
   onChange(listener: () => void): () => void;
   limits(): QueueLimits;
 }
+
+// ---- the write-set check (§6.2.8) ----
+
+/** One file as it stood: how big it is, and when it was last written. */
+export interface Stamp {
+  size: number;
+  mtimeMs: number;
+}
+
+/** The files that stood in the folders looked at, by their path relative to the root. */
+export type Snapshot = Record<string, Stamp>;
+
+/** What the look asks of the disk. A test stands in for a disk that will not say. */
+export interface LookDisk {
+  /** Opens a folder to read what stands in it; throws when it is not there or not to be opened. */
+  open(folder: string): Dir;
+  /** What stands at a file. Throws when it is not to be looked at. */
+  stamp(file: string): Stamp;
+}
+
+/** A file of the folders looked at that is not as the lease found it. `added`: nothing stood there at the lease. */
+export interface Changed {
+  /** Relative to the root, forward slashes. */
+  path: string;
+  added: boolean;
+}
 ```
 
 #### Exports
@@ -2536,10 +2562,10 @@ export const QUEUE_SETTINGS: SettingsSection;
 export function backoffMinutes(limits: QueueLimits, attempts: number): number;
 export function createValidatorRegistry(): ValidatorRegistry;
 export function createQueue(ctx: Ctx, options?: QueueOptions): Queue;
-/** §6.2.8. What stands under the folders, relative to the root: null when the look was given up. `skipped` are the paths and the names left out, `most` the most files a snapshot keeps, and `ask` the disk, which a test stands in for. */
-export function look(root: string, folders: readonly string[], skipped?: readonly string[], most?: number, ask?: LookDisk): Snapshot | null;
-/** §6.2.8. What changed under the folders of `writes` since `before`, outside `writes` and the files of the jobs `beside`; nothing when the look is given up. */
-export function changedOutside(before: Snapshot, root: string, writes: readonly string[], skipped: readonly string[], beside?: readonly (readonly string[])[], most?: number): string[];
+/** §6.2.8. What stands under the folders, relative to the root: null when the look was given up. `skipped` are the paths and the names left out — null, and the look is given up — `most` the most files a snapshot keeps, and `ask` the disk, which a test stands in for. */
+export function look(root: string, folders: readonly string[], skipped?: readonly string[] | null, most?: number, ask?: LookDisk): Snapshot | null;
+/** §6.2.8. What is not as it stood under the folders of `writes` since `before`, outside `writes` and the files of the jobs `beside`; nothing when the look is given up. */
+export function changedOutside(before: Snapshot, root: string, writes: readonly string[], skipped: readonly string[] | null, beside?: readonly (readonly string[])[], most?: number): Changed[];
 ```
 
 #### What jobs calls
@@ -4391,5 +4417,5 @@ The decisions the design takes, each with the alternative an operator may prefer
 
 **D91. May one call lease more than one job, and what becomes of the fairness rule in a batch?** Decision: yes, through `leaseMany(options, count)`: up to `count` jobs, at most `queue.batchMax` (§6.23), in one transaction; each lease of the batch takes the job a call of `leaseNext` would take at that moment, so a tick and a task that are both ready alternate in a batch as they do between calls; a batch is all of it or none (§6.2.4). Alternative: the oldest ready jobs whatever their kind, which lets a batch of ticks hold every task back for as long as the batch is worked; or one transaction per job, which leaves a worker holding the jobs of a batch that was half leased.
 
-**D92. Where does code look for what a job wrote outside its files, and what does it do with what it finds?** Decision: in the folders that hold the files the job names, and under them, kept as a snapshot of path, size and moment at the lease and compared at the report; a file changed there that neither the job nor a job beside it names refuses the report and leaves the attempt to the worker; `worker.checkWrites`, on by default, turns it off (§6.2.8). The snapshot is a file of the state folder and not a table, so no ledger of version 1 is changed. Alternative: the whole root, where an edit of the operator's while any job is held refuses that worker's report; or a column of `job_attempts`, which is a migration for a look that nothing else reads; or a finding of health instead of a refusal, which lets the report through and says nothing to the worker who wrote the file.
+**D92. Where does code look for what a job wrote outside its files, and what does it do with what it finds?** Decision: in the folders that hold the files the job names, and under them, kept as a snapshot of path, size and moment at the lease and compared at the report; a file changed there that neither the job nor a job beside it names refuses the report and leaves the attempt to the worker; `worker.checkWrites`, on by default, turns it off (§6.2.8). A file is known by its size and the moment it was last written, and not by its content: one that was rewritten is not put back by hand, and the refusal says to fail the attempt instead. The snapshot is a file of the state folder and not a table, so no ledger of version 1 is changed. Alternative: the whole root, where an edit of the operator's while any job is held refuses that worker's report; or a column of `job_attempts`, which is a migration for a look that nothing else reads; or a finding of health instead of a refusal, which lets the report through and says nothing to the worker who wrote the file; or a hash of every file at the lease, which reads all it looks at and makes a file put back as it was no change.
 

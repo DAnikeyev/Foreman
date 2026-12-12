@@ -177,7 +177,7 @@ test("6d. a file changed beside a job's report while the job is held, which the 
   assert.deepEqual(refused.line, {
     ok: false,
     command: "tick done",
-    error: `${task.id} is not accepted: changed while the job was held, outside the files it names: company/reports/writer/notes.md. Put them back as they were, or take away what is new, then report again`,
+    error: `${task.id} is not accepted: changed while the job was held, outside the files it names: company/reports/writer/notes.md. Take it away, then report again`,
   });
   assert.deepEqual([r.queue.get(task.id)?.status, r.queue.get(task.id)?.attempts], ["leased", 1], "the job keeps its attempt");
 

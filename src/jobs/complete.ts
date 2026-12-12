@@ -131,7 +131,11 @@ export function createAcceptance(core: Core, options: AcceptanceOptions): Pick<Q
       for (const row of running) beside.push(jobById(ledger, String(row.jobId))?.writes ?? []);
     }
     const changed = changedOutside(before, ctx.root, job.writes, skippedOf(ctx), beside);
-    if (changed.length > 0) throw notAccepted(job.id, [saidOf(changed)]);
+    if (changed.length > 0) {
+      // What the message says of failing the attempt is this company's own way of it (§6.5.3).
+      const fail = fillCommand(ctx.company.commands.fail, { cli: ctx.company.cli, job: job.id }, "company/config/company.json: commands.fail");
+      throw notAccepted(job.id, [saidOf(changed, fail)]);
+    }
   }
 
   async function complete(id: string, file: string): Promise<Job> {

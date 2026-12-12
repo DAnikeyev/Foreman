@@ -4,25 +4,15 @@
 // nothing else of the root is looked at, so what a person changes elsewhere while a job is held is no
 // fault of the worker's.
 //
-// A snapshot is a file of the state folder, one a job: written after its lease, removed once the end of
-// its attempt has stood in the ledger, and read by nothing but the report of that job. A job without
-// one is not held to the check — one leased before this was built, one around whose files the disk
-// would not say, or one around which there is more than a snapshot keeps.
+// A snapshot is a file of the state folder, one a job: written once its lease has committed, removed
+// once the end of its attempt has stood in the ledger, and read by nothing but the report of that job.
+// A job without one is not held to the check — one leased before this was built, one around whose files
+// the disk would not say, or one around which there is more than a snapshot keeps.
 import { mkdirSync, opendirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import type { Dir } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { inside, isRecord, readJsonFile, samePath, toRelative } from "../core/index.ts";
 import type { Ctx } from "../core/index.ts";
-import type { Job } from "./types.ts";
-
-/** One file as it stood: how big it is, and when it was last written. */
-export interface Stamp {
-  size: number;
-  mtimeMs: number;
-}
-
-/** The files that stood in the folders looked at, by their path relative to the root. */
-export type Snapshot = Record<string, Stamp>;
+import type { Changed, Job, LookDisk, Snapshot } from "./types.ts";
 
 /** The most files a snapshot keeps. Around more than that the check is given up for the job. */
 export const MOST_STAMPED = 5000;
@@ -32,14 +22,6 @@ export const MOST_NAMED = 5;
 /** The folders looked at for a job: the one each of its files is in, each once. A file at the root has the root. */
 export function foldersOf(writes: readonly string[]): string[] {
   return [...new Set(writes.map((path) => dirname(path).split(sep).join("/")))];
-}
-
-/** What the look asks of the disk. A test stands in for a disk that will not say. */
-export interface LookDisk {
-  /** Opens a folder to read what stands in it; throws when it is not there or not to be opened. */
-  open(folder: string): Dir;
-  /** What stands at a file. Throws when it is not to be looked at. */
-  stamp(file: string): Stamp;
 }
 
 const disk: LookDisk = {
@@ -75,16 +57,18 @@ const namedIn = (skipped: readonly string[], name: string): boolean => skipped.s
 /**
  * What stands under the folders, relative to the root; null when the look was given up. A folder that
  * is not there holds nothing. A folder is left out when it is a path of `skipped`, lies under one, or
- * is named as one of them that is a name, and so is one met below. A link is never followed, and a
- * folder the disk says is not inside the root ends the look.
+ * is named as one of them that is a name, and so is one met below; `skipped` null gives the look up,
+ * for then nothing can be left out safely. A link is never followed, and a folder the disk says is not
+ * inside the root ends the look.
  */
-export function look(root: string, folders: readonly string[], skipped: readonly string[] = [], most: number = MOST_STAMPED, ask: LookDisk = disk): Snapshot | null {
+export function look(root: string, folders: readonly string[], skipped: readonly string[] | null = [], most: number = MOST_STAMPED, ask: LookDisk = disk): Snapshot | null {
+  if (skipped === null) return null;
   const files: Snapshot = {};
   let count = 0;
-  /** The folders looked at already, as the disk names them: one named twice is looked at once. */
+  /** The folders looked at already, as the disk names them: one named twice, or nested in another that was walked, is looked at once. */
   const seen = new Set<string>();
   const walk = (real: string, named: string): void => {
-    let dir: Dir;
+    let dir: ReturnType<LookDisk["open"]>;
     try {
       dir = ask.open(real);
     } catch (error) {
@@ -100,7 +84,10 @@ export function look(root: string, folders: readonly string[], skipped: readonly
         if (entry.isSymbolicLink() || namedIn(skipped, entry.name)) continue;
         if (entry.isDirectory()) {
           if (skipped.some((one) => one.includes("/") && samePath(one, path))) continue;
-          walk(join(real, entry.name), path);
+          const within = join(real, entry.name);
+          if (seen.has(within)) continue;
+          seen.add(within);
+          walk(within, path);
         } else if (entry.isFile()) {
           count += 1;
           if (count > most) throw GIVEN_UP;
@@ -128,9 +115,13 @@ export function look(root: string, folders: readonly string[], skipped: readonly
   return files;
 }
 
-/** The folders a look leaves out: the state folder, which the kernel writes itself, and `.git` wherever it is, which a commit changes. */
-export function skippedOf(ctx: Ctx): string[] {
-  return [toRelative(ctx.root, ctx.paths.state), ".git"];
+/** The folders a look leaves out: the state folder, which the kernel writes itself, and `.git` wherever it is, which a commit changes. Null when the state folder cannot be named, for then nothing can be left out safely. */
+export function skippedOf(ctx: Ctx): string[] | null {
+  try {
+    return [toRelative(ctx.root, ctx.paths.state), ".git"];
+  } catch {
+    return null;
+  }
 }
 
 const fileOf = (watch: string, job: string): string => join(watch, `${job}.json`);
@@ -174,25 +165,40 @@ export function dropWatch(watch: string, job: string): void {
 }
 
 /**
- * The files that changed in the folders looked at while the job was held — written, added or gone —
- * outside the files the job names and those the jobs beside it name. Paths relative to the root, sorted.
+ * The files of the folders looked at that are not as they stood while the job was held — added,
+ * rewritten or gone — outside the files the job names and those the jobs beside it name. Sorted by path.
  * When there is more around the files now than a snapshot keeps, nothing is said.
  */
-export function changedOutside(before: Snapshot, root: string, writes: readonly string[], skipped: readonly string[], beside: readonly (readonly string[])[] = [], most: number = MOST_STAMPED): string[] {
+export function changedOutside(before: Snapshot, root: string, writes: readonly string[], skipped: readonly string[] | null, beside: readonly (readonly string[])[] = [], most: number = MOST_STAMPED): Changed[] {
   const after = look(root, foldersOf(writes), skipped, most);
   if (after === null) return [];
   const named = [...writes, ...beside.flat()];
-  const changed = new Set<string>();
+  const changed = new Map<string, boolean>();
   for (const [path, stamp] of Object.entries(after)) {
     const was = before[path];
-    if (was === undefined || was.size !== stamp.size || was.mtimeMs !== stamp.mtimeMs) changed.add(path);
+    // A file is known by its size and the moment it was last written, and by nothing else.
+    if (was === undefined) changed.set(path, true);
+    else if (was.size !== stamp.size || was.mtimeMs !== stamp.mtimeMs) changed.set(path, false);
   }
-  for (const path of Object.keys(before)) if (!(path in after)) changed.add(path);
-  return [...changed].filter((path) => !named.some((one) => samePath(one, path))).sort();
+  for (const path of Object.keys(before)) if (!(path in after)) changed.set(path, false);
+  return [...changed]
+    .map(([path, added]) => ({ path, added }))
+    .filter((one) => !named.some((other) => samePath(other, one.path)))
+    .sort((one, other) => (one.path < other.path ? -1 : one.path > other.path ? 1 : 0));
 }
 
-/** What a refusal says of the files that changed. */
-export function saidOf(changed: readonly string[]): string {
-  const more = changed.length - MOST_NAMED;
-  return `changed while the job was held, outside the files it names: ${changed.slice(0, MOST_NAMED).join(", ")}${more > 0 ? ` — and ${more} more` : ""}. Put them back as they were, or take away what is new, then report again`;
+/**
+ * What a refusal says of the files that changed, and how it is cleared. A file that is new can be
+ * taken away. One that stood at the lease cannot be put back by hand: a file is known by the moment it
+ * was last written, and that moment is the clock's. So the attempt is failed, and the next one is held
+ * to what stands at its own lease. `fail` is how this company fails an attempt.
+ */
+export function saidOf(changed: readonly Changed[], fail: string): string {
+  const paths = changed.map((one) => one.path);
+  const more = paths.length - MOST_NAMED;
+  const named = `${paths.slice(0, MOST_NAMED).join(", ")}${more > 0 ? ` — and ${more} more` : ""}`;
+  if (changed.every((one) => one.added)) {
+    return `changed while the job was held, outside the files it names: ${named}. Take ${paths.length === 1 ? "it" : "them"} away, then report again`;
+  }
+  return `changed while the job was held, outside the files it names: ${named}. Take away what is new, then report again; a file that was rewritten or taken away cannot be put back by hand, for its moment is the clock's: fail the attempt (${fail}), and the next one is held to what stands at its lease`;
 }

@@ -1,3 +1,4 @@
+import type { Dir } from "node:fs";
 import type { Ctx } from "../core/index.ts";
 
 export type JobKind = "tick" | "task" | "todo";
@@ -190,4 +191,30 @@ export interface Queue {
   /** Called after a change that succeeded in this process. Returns what removes it. */
   onChange(listener: () => void): () => void;
   limits(): QueueLimits;
+}
+
+// ---- the write-set check (§6.2.8) ----
+
+/** One file as it stood: how big it is, and when it was last written. */
+export interface Stamp {
+  size: number;
+  mtimeMs: number;
+}
+
+/** The files that stood in the folders looked at, by their path relative to the root. */
+export type Snapshot = Record<string, Stamp>;
+
+/** What the look asks of the disk. A test stands in for a disk that will not say. */
+export interface LookDisk {
+  /** Opens a folder to read what stands in it; throws when it is not there or not to be opened. */
+  open(folder: string): Dir;
+  /** What stands at a file. Throws when it is not to be looked at. */
+  stamp(file: string): Stamp;
+}
+
+/** A file of the folders looked at that is not as the lease found it. `added`: nothing stood there at the lease. */
+export interface Changed {
+  /** Relative to the root, forward slashes. */
+  path: string;
+  added: boolean;
 }

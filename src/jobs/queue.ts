@@ -114,13 +114,23 @@ export function createQueue(ctx: Ctx, options?: QueueOptions): Queue {
   /** Whether the write-set check is on (§6.2.8): what the caller reads, else on. */
   const watched = (): boolean => options?.checkWrites?.() !== false;
 
-  /** After a lease has committed (§6.2.8): what stands around the files of each job taken, for the check at its report. The disk is looked at only after the lease, and never holds the ledger. */
+  /**
+   * After a lease has committed (§6.2.8) — and after any transaction of a caller's that holds the lease,
+   * as the worker loop's does — what stands around the files of each job taken, for the check at its
+   * report. The disk is never looked at while a transaction is open, so the look holds no ledger. The
+   * lease is read again when the look is made: one undone with the transaction of the caller keeps
+   * nothing.
+   */
   const watch = (on: boolean, jobs: readonly Job[]): void => {
     if (!on) return;
-    for (const job of jobs) {
-      const files = look(ctx.root, foldersOf(job.writes), skippedOf(ctx));
-      if (files !== null) keepWatch(ctx.paths.watch, job, files);
-    }
+    core.after(() => {
+      for (const taken of jobs) {
+        const held = jobById(ledger, taken.id);
+        if (held === undefined || held.status !== "leased" || held.attempts !== taken.attempts) continue;
+        const files = look(ctx.root, foldersOf(held.writes), skippedOf(ctx));
+        if (files !== null) keepWatch(ctx.paths.watch, held, files);
+      }
+    });
   };
 
   function enqueue(input: EnqueueInput): Job {
