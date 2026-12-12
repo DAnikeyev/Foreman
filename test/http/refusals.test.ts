@@ -6,6 +6,8 @@ import { test } from "node:test";
 import { nextId, Refusal } from "../../src/core/index.ts";
 import type { Job } from "../../src/jobs/index.ts";
 import type { StateDocument } from "../../src/http/index.ts";
+import { wakeWorkerOf } from "../../src/transports/index.ts";
+import type { WakeWorker } from "../../src/transports/index.ts";
 import { answer, failure, rig } from "./helpers/rig.ts";
 import { leased, queuedRun, task, todo } from "./helpers/rows.ts";
 
@@ -254,4 +256,18 @@ test("POST /api/jobs/{id}/wake asks the token; a company that gives no wake comm
   assert.equal(woken.status, 200, woken.text);
   assert.deepEqual([answer(woken), waking.queue.get(waiting.id)?.status, asked], [{ ok: true, pid: 4242 }, "queued", ["j-nope", waiting.id]]);
   assert.equal(answer<StateDocument>(await waking.get("/api/state")).company.wake, true);
+
+  // A program that is not there, started by the machine's own spawn through the real wake: a setting of the company that is wrong, answered as one is (400) and not as a failure of the server's. Nothing was started.
+  let real: WakeWorker = () => Promise.reject(new Error("the wake was not made"));
+  const absent = await rig(t, { world: { company: { commands: { wake: ["foreman-no-such-program", "{job}"] } } }, http: { wakeWorker: (id) => real(id) } });
+  real = wakeWorkerOf(absent.ctx) ?? real;
+  const nobody = task(absent, "Waiting for nobody");
+  const notThere = await absent.post(`/api/jobs/${nobody.id}/wake`, {});
+  assert.equal(notThere.status, 400, notThere.text);
+  assert.deepEqual(failure(notThere), {
+    ok: false,
+    error:
+      "company/config/company.json: commands.wake: the program could not be started: spawn foreman-no-such-program ENOENT. It is not there as the command names it, or it may not be run",
+  });
+  assert.equal(absent.queue.get(nobody.id)?.status, "queued");
 });

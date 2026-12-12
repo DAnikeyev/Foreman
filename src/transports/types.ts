@@ -114,13 +114,17 @@ export interface Woken {
   pid: number | null;
 }
 
-/** Runs the wake command of the company once for the job `id`. Throws Refusal (404, 409) and ForemanError. */
+/**
+ * Runs the wake command of the company once for the job `id`. Throws Refusal (404, 409); ConfigError
+ * where the program cannot be started and the fault is the command's; ForemanError (`wake.failed`) for
+ * any other start that failed. Nothing of the log is thrown once the command was started.
+ */
 export type WakeWorker = (id: string) => Promise<Woken>;
 
 /** What the started command looks like: node:child_process `ChildProcess` is one, and so is a test's fake. */
 export interface Woke {
   readonly pid: number | null;
-  /** Resolves with the code the command ended with; rejects when it could not be started. */
+  /** Resolves with the code the command ended with — null where it was stopped, for the system gives none; rejects when it could not be started. */
   readonly exited: Promise<{ code: number | null }>;
 }
 

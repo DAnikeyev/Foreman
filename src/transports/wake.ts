@@ -6,7 +6,7 @@
 // the worker it wakes comes to the queue as any worker does. Without the command there is nothing to
 // run, and the page shows no control.
 import { spawn } from "node:child_process";
-import { addEvent, ForemanError, iso, Refusal, tx } from "../core/index.ts";
+import { addEvent, ConfigError, ForemanError, iso, Refusal, tx } from "../core/index.ts";
 import type { Ctx } from "../core/index.ts";
 import { createQueue } from "../jobs/index.ts";
 import type { Job } from "../jobs/index.ts";
@@ -33,11 +33,31 @@ const BRACED = /\{([A-Za-z][A-Za-z0-9]*)\}/g;
 const COMMAND_CHARS = 300;
 /** The most characters of what the system said that an event keeps. */
 const SAID_CHARS = 200;
+/** Where the command stands, as the message of a setting that is wrong names it. */
+const FILE = "company/config/company.json";
+/**
+ * What the system says when the command as the company writes it cannot be started on this machine —
+ * its program is not there as the command names it, or it may not be run — against what it says when
+ * the machine had no room for one more process at that moment, which is no fault of the command's.
+ */
+const OF_THE_COMMAND: readonly string[] = ["ENOENT", "EACCES", "ENOTDIR", "ELOOP", "ENAMETOOLONG"];
 
 /** What an error says, cut to `most` characters. */
 function saidOf(error: unknown, most: number): string {
   const said = error instanceof Error ? error.message : String(error);
   return said.length > most ? `${said.slice(0, most - 1)}…` : said;
+}
+
+/**
+ * A start that failed. A fault of the command's is a setting of the company that is wrong, and is
+ * refused as one is: by its file. The rest is the wake's own failure.
+ */
+function startFailed(error: unknown): ForemanError {
+  const said = saidOf(error, SAID_CHARS);
+  if (OF_THE_COMMAND.includes(String((error as { code?: unknown } | null)?.code))) {
+    return new ConfigError(`${FILE}: commands.wake: the program could not be started: ${said}. It is not there as the command names it, or it may not be run`);
+  }
+  return new ForemanError("wake.failed", `the wake command could not be started: ${said}`);
 }
 
 /** The job a worker is woken for: there, model work, and waiting for a worker. Throws Refusal (404, 409). */
@@ -60,10 +80,23 @@ function commandOf(ctx: Ctx, job: Job, words: readonly string[]): string[] {
   return words.map((word) => word.replace(BRACED, (whole: string, name: string) => values.get(name) ?? whole));
 }
 
-/** One line of the log for the job (§6.24). The ledger may be closed by the time a command ends: then nothing is written. */
+/** One line of the log for the job (§6.24). The ledger may be closed by the time a command ends: then nothing is written. Throws what a write to the ledger throws. */
 function event(ctx: Ctx, job: Job, message: string, data: Record<string, unknown>): void {
   if (!ctx.ledger.isOpen) return;
   tx(ctx.ledger, () => addEvent(ctx.ledger, { at: iso(ctx.clock()), kind: "job.woken", message, jobId: job.id, runId: job.runId, data: { job: job.id, role: job.role, ...data } }));
+}
+
+/**
+ * A line of the log that may fail, said on the console if it does and never thrown. The command has
+ * been started by then, or the answer has been given: nobody is left to catch the error — a request is
+ * answered — and one nobody catches would end the process.
+ */
+function say(what: string, line: () => void): void {
+  try {
+    line();
+  } catch (error) {
+    console.error(`transports: ${what}: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 /**
@@ -74,7 +107,7 @@ function event(ctx: Ctx, job: Job, message: string, data: Record<string, unknown
 export function wakeWorkerOf(ctx: Ctx, options: WakeOptions = {}): WakeWorker | null {
   const words = ctx.company.commands.wake;
   if (words === undefined) return null;
-  const command: string[] = readWakeCommand(words);
+  const command = readWakeCommand(words);
   const spawnIt: Waker = options.spawn ?? start;
   const tick = options.tick ?? ((): Promise<void> => new Promise<void>((resolve) => setImmediate(resolve)));
   return async (id: string): Promise<Woken> => {
@@ -85,7 +118,7 @@ export function wakeWorkerOf(ctx: Ctx, options: WakeOptions = {}): WakeWorker | 
     try {
       woke = spawnIt(filled[0] ?? "", filled.slice(1), { cwd: ctx.root, env: { ...process.env }, windowsHide: true, shell: false, detached: true, stdio: "ignore" });
     } catch (error) {
-      throw new ForemanError("wake.failed", `the wake command could not be started: ${saidOf(error, SAID_CHARS)}`);
+      throw startFailed(error);
     }
     // A program that cannot be started is said by the system a moment later, not by the call: the answer waits for that moment and no longer.
     let failure: unknown;
@@ -95,14 +128,20 @@ export function wakeWorkerOf(ctx: Ctx, options: WakeOptions = {}): WakeWorker | 
       told = true;
     });
     await tick();
-    if (told) throw new ForemanError("wake.failed", `the wake command could not be started: ${saidOf(failure, SAID_CHARS)}`);
-    event(ctx, job, `${job.id} woken: ${line.length > COMMAND_CHARS ? `${line.slice(0, COMMAND_CHARS - 1)}…` : line}`, { pid: woke.pid });
-    // How it ended is said when it ends badly, if the ledger is still open to hear of it. A start that failed after the answer was made is said the same way: a line "woken" is never left to say a session was opened where none was.
+    if (told) throw startFailed(failure);
+    // The command has been started, and the answer says so whatever becomes of the line of the log: an answer of failure would have the operator start a second session.
+    say(`the line of the log of the wake of ${job.id} could not be written`, () =>
+      event(ctx, job, `${job.id} woken: ${line.length > COMMAND_CHARS ? `${line.slice(0, COMMAND_CHARS - 1)}…` : line}`, { pid: woke.pid }),
+    );
+    // How it ended is said when it ends badly, if the ledger is open to hear of it. A start that failed after the answer was made is said the same way: a line "woken" is never left to say a session was opened where none was.
     woke.exited.then(
-      ({ code }) => {
-        if (code !== 0) event(ctx, job, `${job.id}: the wake command ended with code ${String(code)}`, { pid: woke.pid });
-      },
-      (error: unknown) => event(ctx, job, `${job.id}: the wake command could not be started: ${saidOf(error, SAID_CHARS)}`, { pid: woke.pid }),
+      ({ code }) =>
+        say(`how the wake command of ${job.id} ended could not be written to the log`, () => {
+          // No code is a command that was stopped: the system gives none where another kills it.
+          if (code === null) event(ctx, job, `${job.id}: the wake command was stopped`, { pid: woke.pid });
+          else if (code !== 0) event(ctx, job, `${job.id}: the wake command ended with code ${code}`, { pid: woke.pid });
+        }),
+      (error: unknown) => say(`that the wake command of ${job.id} could not be started could not be written to the log`, () => event(ctx, job, `${job.id}: the wake command could not be started: ${saidOf(error, SAID_CHARS)}`, { pid: woke.pid })),
     );
     return { pid: woke.pid };
   };

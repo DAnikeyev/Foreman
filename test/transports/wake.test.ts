@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { ForemanError, recentEvents, Refusal } from "../../src/core/index.ts";
+import { ConfigError, execute, ForemanError, recentEvents, Refusal } from "../../src/core/index.ts";
 import { readWakeCommand, wakeWorkerOf } from "../../src/transports/index.ts";
 import { configError, rejection } from "../core/helpers/check.ts";
 import { until } from "../core/helpers/world.ts";
@@ -89,15 +89,20 @@ test("a job that is not there, a to-do, or a job that is not waiting for a worke
   assert.equal(spawn.starts.length, 0);
 });
 
-test("a command that cannot be started is said by the wake itself: wake.failed, and nothing is in the log", async (t) => {
+test("a command that cannot be started is said by the wake itself, and nothing is in the log: a fault of the command's is a setting that is wrong, by its file; the rest is wake.failed", async (t) => {
   const { r, spawn, wake } = waking(t);
-  // The system says it a moment after the call, and not by the call: the answer waits for that moment.
-  spawn.onSpawn = (start) => start.child.never(Object.assign(new Error("spawn wake.mjs ENOENT"), { code: "ENOENT" }));
   const job = r.task();
   const before = r.kinds();
-  const error = await rejection(() => wake(job.id), "wake.failed", "the wake command could not be started: spawn wake.mjs ENOENT");
+  // The system says it a moment after the call, and not by the call: the answer waits for that moment. The program is not there: no worker can ever be started with the command as the company writes it.
+  spawn.onSpawn = (start) => start.child.never(Object.assign(new Error("spawn wake.mjs ENOENT"), { code: "ENOENT" }));
+  const missing = await rejection(() => wake(job.id), "config.invalid", `${AT}commands.wake: the program could not be started: spawn wake.mjs ENOENT. It is not there as the command names it, or it may not be run`);
+  assert.ok(missing instanceof ConfigError);
+
+  // The machine had no room for one more process at that moment: no fault of the command's, and the wake's own failure.
+  spawn.onSpawn = (start) => start.child.never(Object.assign(new Error("spawn wake.mjs EAGAIN"), { code: "EAGAIN" }));
+  const error = await rejection(() => wake(job.id), "wake.failed", "the wake command could not be started: spawn wake.mjs EAGAIN");
   assert.ok(error instanceof ForemanError);
-  assert.deepEqual([r.kinds().slice(before.length), r.queue.get(job.id)?.status], [[], "queued"]);
+  assert.deepEqual([r.kinds().slice(before.length), r.queue.get(job.id)?.status, spawn.starts.length], [[], "queued", 2]);
 
   // And when the call itself throws.
   const thrown = wakeWorkerOf(r.world.ctx, {
@@ -107,6 +112,84 @@ test("a command that cannot be started is said by the wake itself: wake.failed, 
   });
   assert.ok(thrown !== null);
   await rejection(() => thrown(r.task().id), "wake.failed", "the wake command could not be started: no such way to start it");
+});
+
+test("a program that is not there, started by the machine's own spawn: refused as a setting that is wrong, by its file, and nothing is in the log", async (t) => {
+  const r = rig(t, { world: { company: { commands: { wake: ["foreman-no-such-program", "{job}"] } } } });
+  const wake = wakeWorkerOf(r.world.ctx);
+  assert.ok(wake !== null);
+  const job = r.task();
+  const before = r.kinds();
+  const missing = await rejection(
+    () => wake(job.id),
+    "config.invalid",
+    `${AT}commands.wake: the program could not be started: spawn foreman-no-such-program ENOENT. It is not there as the command names it, or it may not be run`,
+  );
+  assert.ok(missing instanceof ConfigError);
+  assert.deepEqual([r.kinds().slice(before.length), r.queue.get(job.id)?.status], [[], "queued"]);
+});
+
+/** What a refused line of the log is called in the ledger, one a trigger. */
+let triggers = 0;
+
+/** Makes the ledger refuse one line of the log of a wake: the insert of an event whose message holds `words`. What a write fails with then is `said`. */
+function refuseLine(r: ReturnType<typeof rig>, words: string, said: string): void {
+  triggers += 1;
+  execute(
+    r.world.ctx.ledger,
+    `CREATE TRIGGER refuse_wake_${triggers} BEFORE INSERT ON events WHEN NEW.kind = 'job.woken' AND NEW.message LIKE '%${words}%' BEGIN SELECT RAISE(ABORT, '${said}'); END`,
+  );
+}
+
+/** What the console is told meanwhile: every line of it, and every rejection nobody caught. */
+function consoleOf(t: TestContext): { lines: string[]; stray: unknown[] } {
+  const lines: string[] = [];
+  const stray: unknown[] = [];
+  // The test's own listener keeps one that escapes from ending the process: it is read below, and it fails the test there.
+  const note = (error: unknown): void => {
+    stray.push(error);
+  };
+  process.on("unhandledRejection", note);
+  t.after(() => process.off("unhandledRejection", note));
+  t.mock.method(console, "error", (...data: unknown[]) => {
+    lines.push(data.map(String).join(" "));
+  });
+  return { lines, stray };
+}
+
+test("the command has been started, and the answer says so whatever becomes of the line of the log: one that cannot be written is said on the console, never thrown, and the session is not started twice", async (t) => {
+  const r = rig(t, { world: { company: { commands: { wake: WAKE } } } });
+  refuseLine(r, " woken: ", "the disk is full");
+  const wake = wakeWorkerOf(r.world.ctx, { spawn: fakeSpawner() });
+  assert.ok(wake !== null);
+  const job = r.task();
+  const heard = consoleOf(t);
+  assert.deepEqual(await wake(job.id), { pid: FAKE_PID });
+  assert.deepEqual([heard.lines, heard.stray, r.kinds().includes("job.woken")], [[`transports: the line of the log of the wake of ${job.id} could not be written: the disk is full`], [], false]);
+});
+
+test("how the command ended cannot be written to the log once the answer was made: said on the console, and never thrown, for nobody is left to catch it and the server would end", async (t) => {
+  const { r, spawn, wake } = waking(t);
+  refuseLine(r, " ended with code ", "the disk is full");
+  refuseLine(r, " could not be started: spawn", "the disk is full");
+  const job = r.task();
+  const heard = consoleOf(t);
+  assert.deepEqual(await wake(job.id), { pid: FAKE_PID });
+  const before = r.kinds().length;
+  spawn.starts[0]?.child.exit(2);
+  await turns(3);
+  // The wake's own line is there; the one of how it ended is not, and the console says why.
+  assert.deepEqual([heard.lines, heard.stray, r.kinds().slice(before)], [[`transports: how the wake command of ${job.id} ended could not be written to the log: the disk is full`], [], []]);
+  // And the same of a start that failed only after the answer was made.
+  spawn.onSpawn = (start) => {
+    setImmediate(() => start.child.never(new Error("spawn wake.mjs ENOENT")));
+  };
+  const late = wakeWorkerOf(r.world.ctx, { spawn, tick: async () => undefined });
+  assert.ok(late !== null);
+  const second = r.task();
+  assert.deepEqual(await late(second.id), { pid: FAKE_PID });
+  await turns(3);
+  assert.deepEqual([heard.lines.at(-1), heard.stray], [`transports: that the wake command of ${second.id} could not be started could not be written to the log: the disk is full`, []]);
 });
 
 test("a start that fails only after the answer was made: the answer stands, and the log then says that nothing was started", async (t) => {
@@ -125,20 +208,26 @@ test("a start that fails only after the answer was made: the answer stands, and 
   assert.deepEqual([r.kinds().at(-1), r.messages().at(-1)], ["job.woken", `${job.id}: the wake command could not be started: spawn wake.mjs ENOENT`]);
 });
 
-test("how the command ended is said once it ends badly, by the job and the pid; one that ended well is not written again", async (t) => {
+test("how the command ended is said once it ends badly, by the job and the pid: with its code, or that it was stopped, when the system gives none; one that ended well is not written again", async (t) => {
   const { r, spawn, wake } = waking(t);
   const first = r.task();
   const second = r.task();
+  const stopped = r.task();
   await wake(first.id);
   await wake(second.id);
+  await wake(stopped.id);
   const before = r.kinds().length;
   spawn.starts[0]?.child.exit(2);
   await turns(3);
   assert.deepEqual([r.kinds().slice(before), r.messages().slice(before)], [["job.woken"], [`${first.id}: the wake command ended with code 2`]]);
   assert.deepEqual(recentEvents(r.world.ctx.ledger, 1)[0]?.data, { job: first.id, role: "writer", pid: FAKE_PID });
+  // Stopped, by the fake's handle as by a signal: no code, and the log does not say "code null".
+  spawn.starts[2]?.child.kill();
+  await turns(3);
+  assert.deepEqual([r.kinds().slice(before), r.messages().slice(before)], [["job.woken", "job.woken"], [`${first.id}: the wake command ended with code 2`, `${stopped.id}: the wake command was stopped`]]);
   spawn.starts[1]?.child.exit(0);
   await turns(3);
-  assert.equal(r.kinds().length, before + 1);
+  assert.equal(r.kinds().length, before + 2);
 });
 
 test("a company that gives no wake command wakes nobody: there is nothing to run", (t) => {
