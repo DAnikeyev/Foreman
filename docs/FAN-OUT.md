@@ -42,9 +42,9 @@ it carries the pieces before it; the right is the price of a parent.
 **With a cache.** Providers keep the start of a context and sell what is read again from it for a fraction of the price,
 as long as the calls come closer together than the cache lives. Multiply the left of the rule by `c`, the price of a
 cached read: 0.1 of an ordinary read on most models and 0.05 on some, at both providers, and 0.025 at one. The cache
-also serves fan-out: sessions started at once from one folder build the same start and read one another's cache, so only
-the first child pays for the write — 1.25 times an ordinary read for the short life, at both providers, 2 and 2.5 times
-for the long one.
+also serves fan-out: sessions started at once from one folder build the same start and can read one another's cache — a
+hit is not promised — so the first child alone may pay for the write: 1.25 times an ordinary read for the short life, at
+both providers, 2 and 2.5 times for the long one.
 
 **An example, in round numbers:** `s` = 3,000, `g` = 12,000, `t` = 4, `r` = 800, `p` = 2,000.
 
@@ -52,8 +52,8 @@ for the long one.
 |---|---|---|---|---|
 | 2 | 48,000 | 4,800 | 11,600 | one session |
 | 3 | 144,000 | 14,400 | 12,400 | fan-out, at the edge |
-| 5 | 480,000 | 48,000 | 13,600 | fan-out |
-| 10 | 2,160,000 | 216,000 | 17,600 | fan-out |
+| 5 | 480,000 | 48,000 | 14,000 | fan-out |
+| 10 | 2,160,000 | 216,000 | 18,000 | fan-out |
 
 The left grows as the square of N and the right in a straight line, so fan-out wins from some N on; where is `t·g`: a
 piece that takes twenty calls instead of four, or reads three times more, makes it cheaper from two pieces on, cache or no cache.
@@ -84,7 +84,7 @@ the `onceKey` `reading:{parent}`. Three rules keep it small:
   reading — a cancelled parent has taken its children with it.
 - Only tasks are waited for. A to-do that a child's report opened is the operator's, and may wait for days.
 - A reading delegates nothing: `task add --parent {a reading}` is refused. A manager that finds more work in the reports
-  asks the operator, as the standing instructions already say.
+  asks the operator, as its prompt already has a line for: `Needs the operator:` (§6.6).
 
 **2. What it is told.** Its prompt is built when it is queued, by the roles (§7.5), and stored whole as every prompt is:
 
