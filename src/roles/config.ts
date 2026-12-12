@@ -4,7 +4,8 @@
 // changes with it, because its prompt was stored whole when it was queued.
 //
 // What is wrong is refused by a message that names the role, the field and what to give, before
-// anybody waits for it: a placeholder nobody fills, a grant that names no role of the file.
+// anybody waits for it: a placeholder nobody fills, a grant that names no role of the file, a
+// transport that is not registered.
 import { existsSync, statSync } from "node:fs";
 import { ConfigError, inside, isPlainRelative, isRecord, queryOne, readJsonFile, Refusal, samePath } from "../core/index.ts";
 import type { Ctx } from "../core/index.ts";
@@ -15,9 +16,15 @@ import type { Role, RoleView, Roles, RoleWrite } from "./types.ts";
 
 /** Where the file is, as a message names it: relative to the root (§6.5.2). */
 const FILE = "company/config/roles.json";
-/** The ten fields of a role: all are needed, and no other is known. */
-const FIELDS = ["id", "name", "purpose", "charter", "defaultTask", "writes", "commands", "rules", "manages", "scheduleDefault"];
+/** The fields of a role: ten are needed, and `transport` may be left out (§6.12). */
+const FIELDS = ["id", "name", "purpose", "charter", "defaultTask", "writes", "commands", "rules", "manages", "scheduleDefault", "transport"];
 const ROLE_ID = /^[a-z][a-z0-9-]{0,39}$/;
+/** Where the transports of the company are written, as a message names it: what a role may name as its transport is there, by id. */
+const TRANSPORTS = "company/config/transports.json";
+/** The transport that is built in and written in no file (§6.12). */
+const BRIDGE = "bridge";
+/** The id of a transport, as `transports.json` writes one. */
+const TRANSPORT_ID = /^[a-z][a-z0-9-]*$/;
 /** What stands between angle brackets in a path: a placeholder, or a word nobody fills. */
 const BRACKETED = /<([^<>]*)>/g;
 const ANY_BRACKETED = /<[^<>]*>/;
@@ -126,8 +133,39 @@ function readWrites(ctx: Ctx, where: string, value: unknown): RoleWrite[] {
   return writes;
 }
 
-/** One role, at its place in the file. `ids` has the ids read before it. */
-function readRole(ctx: Ctx, entry: unknown, index: number, ids: Set<string>): Role {
+/**
+ * The ids of the entries of `transports.json`, which with the bridge are what a role may name as its
+ * transport (§6.12). The other rules of that file are its own area's: only the ids are read here. A
+ * file that is not there is an empty one (§6.5.1). One that is there and holds no `transports` object
+ * is refused with the words its own reader uses, for then no id can be known of it: to say "none"
+ * would send the operator to roles.json for a fault of transports.json.
+ */
+function transportIds(ctx: Ctx): string[] {
+  const raw = readJsonFile(ctx.paths.transports, TRANSPORTS);
+  if (!existsSync(ctx.paths.transports)) return [];
+  if (!isRecord(raw) || !isRecord(raw.transports)) {
+    throw new ConfigError(
+      isRecord(raw) && raw.transports === undefined ? `${TRANSPORTS}: transports is needed` : `${TRANSPORTS}: transports must be an object, one transport an entry and its id the key`,
+    );
+  }
+  return Object.keys(raw.transports);
+}
+
+/**
+ * The transport a role names for its jobs (§6.12): the bridge, or the id of an entry of
+ * `transports.json`. Left out, the one in force serves the role. Throws ConfigError.
+ */
+function readTransport(known: () => readonly string[], where: string, value: unknown): string {
+  if (typeof value !== "string" || !TRANSPORT_ID.test(value)) return refuse(where, `must be "${BRIDGE}" or the id of an entry of ${TRANSPORTS}`, value);
+  if (value !== BRIDGE && !known().includes(value)) {
+    const ids = known();
+    throw new ConfigError(`${FILE}: ${where}: "${value}" is not a transport that is registered: name "${BRIDGE}" or an id of ${TRANSPORTS}, whose ids are ${ids.length === 0 ? "none" : ids.join(", ")}`);
+  }
+  return value;
+}
+
+/** One role, at its place in the file. `ids` has the ids read before it; `known` names the transports a role may name, and is asked only when one is. */
+function readRole(ctx: Ctx, entry: unknown, index: number, ids: Set<string>, known: () => readonly string[]): Role {
   const where = `roles[${index}]`;
   if (!isRecord(entry)) return refuse(where, "must be an object with the ten fields of a role", entry);
   for (const key of Object.keys(entry)) {
@@ -162,6 +200,8 @@ function readRole(ctx: Ctx, entry: unknown, index: number, ids: Set<string>): Ro
   const rules = lines(`${where}.rules`, given("rules"), `must be an array of 0 to ${MOST.rules} rules, none empty`, MOST.rules);
   const manages = lines(`${where}.manages`, given("manages"), "must be an array of the ids of roles of this file");
   const scheduleDefault = readSpec(given("scheduleDefault"), `${FILE}: ${where}.scheduleDefault`);
+  // The transport the role names is kept as it was written: a role that names none has no such field (§6.12).
+  if (entry.transport !== undefined) return { id, name, purpose, charter, defaultTask, writes, commands, rules, manages, scheduleDefault, transport: readTransport(known, `${where}.transport`, entry.transport) };
   return { id, name, purpose, charter, defaultTask, writes, commands, rules, manages, scheduleDefault };
 }
 
@@ -212,7 +252,10 @@ function readRoles(ctx: Ctx): Role[] {
   }
   if (!Array.isArray(raw.roles)) throw new ConfigError(`${FILE}: roles must be an array, one role per entry (got ${shown(raw.roles)})`);
   const ids = new Set<string>();
-  const roles = raw.roles.map((entry: unknown, index: number) => readRole(ctx, entry, index, ids));
+  // The ids of transports.json are read once for the file, and only if a role names a transport.
+  let transports: string[] | undefined;
+  const known = (): readonly string[] => (transports ??= transportIds(ctx));
+  const roles = raw.roles.map((entry: unknown, index: number) => readRole(ctx, entry, index, ids, known));
   checkGrants(roles);
   return roles;
 }
@@ -264,6 +307,7 @@ export function roleViews(ctx: Ctx, queue: Queue, timers: Timers): RoleView[] {
     managedBy: roles.filter((one) => one.manages.includes(role.id)).map((one) => one.id),
     // Null until its timer is registered, which a server does when it starts (§6.5.1).
     schedule: timers.get(`role:${role.id}`) ?? null,
+    transport: role.transport ?? null,
     queued: waitingTasks(ctx, role.id),
     lastTask: lastTask(ctx, queue, role.id),
   }));

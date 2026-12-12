@@ -23,6 +23,8 @@ export interface Role {
   /** The roles the operator granted to this one (§6.10). */
   manages: string[];
   scheduleDefault: TimerSpec;
+  /** The transport the role names for its jobs (§6.12): the bridge, or the id of an entry of `transports.json`. Absent: the one in force serves the role. */
+  transport?: string;
 }
 
 export interface Roles {
@@ -112,6 +114,8 @@ export interface RoleView {
   managedBy: string[];
   /** Null when the role has no timer (it is not registered yet). */
   schedule: TimerRow | null;
+  /** The transport the role names for its jobs (§6.12); null when it names none, and the one in force serves it. */
+  transport: string | null;
   /** The tasks of the role that are queued, leased or parked. */
   queued: number;
   /** The newest task of the role, whatever its status. */

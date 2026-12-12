@@ -65,7 +65,7 @@ Nothing else lives in this file. Which transport is in force, the lease, the att
 
 ## `roles.json`
 
-The kernel knows no role. Every role is one entry of `roles` here, with exactly ten fields, all given.
+The kernel knows no role. Every role is one entry of `roles` here, with exactly ten fields, all given; an eleventh, `transport`, may be given.
 
 | Field | The researcher in the example | What it holds |
 |---|---|---|
@@ -79,6 +79,7 @@ The kernel knows no role. Every role is one entry of `roles` here, with exactly 
 | `rules` | two lines | What must hold. They are the rules of every prompt of the role |
 | `manages` | `[]` | The roles you grant to this one: it may then queue tasks for them, from a task it holds (§6.10) |
 | `scheduleDefault` | `{ "kind": "daily", "time": "09:00" }` | The schedule the role's timer starts with, off |
+| `transport` | — | The transport the role's jobs are meant for: `bridge`, or the id of an entry of `transports.json`. Left out: the one in force. Checked when this file is read, and shown on the roles card and on the drawer of a job of the role. It only names for now: the transport in force still takes every job (under "The transports and the worker procedure") |
 
 A path in `writes` may hold `<day>`, `<job>` and `<role>` — filled when the job is queued. `<day>` is the local day of the queueing, `<job>` the job's id, `<role>` the role's id; in `pipeline.json` a path may hold `<run>` besides. A line of text is never filled: a placeholder in a `task` line, a rule or a `shape` is refused when the file is read. No job writes your standing instructions: a path in `writes` that names them is refused, and again when the job is queued (§6.5.4).
 
@@ -107,6 +108,8 @@ A transport is the way a job reaches a worker. `bridge` is built in and not writ
 | `env` | `{}` | Added to the environment of the program. Never a secret: the file is committed |
 
 Which transport is in force is a setting of the ledger, `transport.id`, default `bridge` — one for the whole company. It is read when the server starts, so set it before `foreman start`: `foreman settings set transport '{"id":"fake-cli"}'` (the example's transport, whose program is the fake worker). Changed while the console runs, it waits for the next start: a server goes on with the transport it started with. Nothing hides that — the page says it beside the field, and while a server answers, `foreman settings set transport …` ends its line with `"note":"The transport in force changes at the next start of the server: the one it started with goes on until then."` Stop and start again for the new one.
+
+**A transport a role names.** A role may say which transport its jobs are meant for, with `transport` in `roles.json`: `bridge`, or the id of an entry of this file. It is checked whenever `roles.json` is read — an id that is in neither place is refused, with the file, the role and the field — and the roles card and the drawer of a job of the role show it. For now it only names: the transport in force still takes every job, and a transport that a role names is started by nothing. So `"transport": "review-cli"` on a role, with `review-cli` an entry of this file, is accepted and shown; `"transport": "claude"` with no such entry is refused.
 
 ## `instructions.md` and the charters
 

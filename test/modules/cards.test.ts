@@ -16,7 +16,7 @@ import { DESK_SECTION, makeDesk } from "./helpers/desk.ts";
 import { elements, read, says, text, withClass } from "./helpers/markup.ts";
 import type { Tag } from "./helpers/markup.ts";
 import { buttons, field, misplaced } from "./helpers/page.ts";
-import { HOSTILE, rig } from "./helpers/rig.ts";
+import { HOSTILE, MANAGER, rig, ROLE } from "./helpers/rig.ts";
 import type { Rig } from "./helpers/rig.ts";
 import type { TransportState } from "../../src/transports/index.ts";
 
@@ -48,6 +48,8 @@ test("20. the roles card shows a role's schedule and what it manages; the timers
   assert.ok(roles.text.includes("The operator granted it writer. It is granted to no role."));
   assert.ok(roles.text.includes("Charter: none, so the task is all that is asked of it"));
   assert.match(roles.text, /\d+ of its tasks wait for a worker\. Its last task: j-\d+ queued/);
+  // A role that names no transport: the one in force serves it (§6.12).
+  assert.equal(roles.text.split("Its transport: none named; the one in force serves it.").length, 3, "said of each of the two roles");
   // Its schedule, on its own part of the card: the spec in words, whether it is on, on and off, and the forms of a spec, each to the timer's own path.
   const [writer, editor] = elements(withClass(roles.markup, "ul", "list")[0]?.inner ?? "", "li");
   for (const [item, role] of [
@@ -108,6 +110,30 @@ test("20. the roles card shows a role's schedule and what it manages; the timers
   const next = r.timers.get("routine")?.nextRunAt;
   assert.ok(next !== null && next !== undefined);
   assert.ok(said().includes(`next at ${next.slice(0, 10)} ${next.slice(11, 16)}Z`));
+});
+
+test("20b. a role that names a transport: the roles card says which, and so does the drawer of a job of that role; a role that names none says so (§6.12)", async (t) => {
+  const r = await rig(t, {
+    world: {
+      roles: { roles: [{ ...ROLE, transport: "review-cli" }, MANAGER] },
+      transports: { transports: { "review-cli": { title: "The reviewer's agent", command: ["{node}", "company/workers/review.mjs", "{promptFile}"] } } },
+    },
+  });
+  const roles = read(r.render().roles as string);
+  assert.ok(roles.text.includes("Its transport: review-cli."), `the card names the transport of the role: ${roles.text}`);
+  assert.ok(roles.text.includes("Its transport: none named; the one in force serves it."), "and says of a role that names none that the one in force serves it");
+  // The document says the same to a script: the id, and null where none is named.
+  assert.deepEqual((await r.state()).roles.map((role) => role.transport), ["review-cli", null]);
+  const queued = await r.post("/api/tasks", { role: "writer" });
+  assert.equal(queued.status, 200, queued.text);
+  const job = (json(queued) as { job: { id: string } }).job;
+  const drawer = read(r.drawer("job", job.id)?.html ?? "");
+  assert.ok(drawer.text.includes("Its role names the transport review-cli."), `the drawer of a job of the role: ${drawer.text}`);
+  // The drawer of a job of a role that names none says nothing of a transport.
+  const other = await r.post("/api/tasks", { role: "editor", task: "Judge the report." });
+  assert.equal(other.status, 200, other.text);
+  const plain = (json(other) as { job: { id: string } }).job;
+  assert.equal(read(r.drawer("job", plain.id)?.html ?? "").text.includes("transport"), false);
 });
 
 test("21. the settings card has a form for every section of its context, a section of the kernel and one of a module, with a field for every field; a field of a list is one text", async (t) => {
