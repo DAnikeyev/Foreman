@@ -242,7 +242,7 @@ async function attempt(watching: Watching, run: Run): Promise<void> {
       run.ask = null;
       let outcome: Exit;
       if (first === null) {
-        // The transport's cause came first (§6.12): the child is stopped by its handle, never by its name, and what is waited for now is that it is gone.
+        // The transport's cause came first (§6.12): the child is stopped with everything it started, by its pid and never by its name, and what is waited for now is that it is gone.
         try {
           run.child?.kill();
         } catch (error) {

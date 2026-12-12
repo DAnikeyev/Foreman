@@ -17,7 +17,10 @@
 //   TALK_LONG {n}             one line of {n} characters is written first
 //   TALK_FOREVER {ms}         it stays until it is stopped, and no longer than this: 60000 unless given
 //   TALK_LEAVE_CHILD {ms}     it starts a grandchild that keeps its output open for {ms}, and ends at once
+//   TALK_WITH_CHILD {ms}      it starts a grandchild that stays {ms} and goes on itself: as a program
+//                             that works through helpers does, until it is stopped
 import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,18 +53,22 @@ async function main(): Promise<number> {
   });
 
   const leaveChild = process.env.TALK_LEAVE_CHILD;
-  if (leaveChild !== undefined) {
+  const withChild = process.env.TALK_WITH_CHILD;
+  if (leaveChild !== undefined || withChild !== undefined) {
     // The grandchild inherits what this process writes to: once this one is gone, the pipes stay open in its hands.
-    // It is detached: on Windows a child that shares the console of its parent goes when the parent does.
-    const child = spawn(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "grandchild.ts"), leaveChild], {
+    // Of the leave-child test it is detached: on Windows a child that shares the console of its parent goes when the parent does.
+    // Of the with-child test it stays where there are groups, in the group of its parent, as a helper of a program does; on
+    // Windows it is detached, so that only the tree of the program can find it.
+    const detached = withChild === undefined || process.platform === "win32";
+    const child: ChildProcess = spawn(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "grandchild.ts"), leaveChild ?? withChild ?? "3000"], {
       stdio: ["ignore", "inherit", "inherit"],
       windowsHide: true,
       shell: false,
-      detached: true,
+      detached,
     });
     say({ grandchild: child.pid });
     // Ended at once, as a launcher that hands its work on does: what it started goes on without it.
-    process.exit(said("TALK_EXIT", 4));
+    if (withChild === undefined) process.exit(said("TALK_EXIT", 4));
   }
 
   const long = said("TALK_LONG", 0);

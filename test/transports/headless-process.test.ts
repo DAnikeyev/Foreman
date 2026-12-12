@@ -3,7 +3,7 @@
 // neither calls a model, needs a network or opens a window. Every child, and the grandchild of one
 // test, is gone before its test ends: Windows removes no folder a process still has open.
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { iso } from "../../src/core/index.ts";
@@ -108,6 +108,47 @@ test("stop() with two children: each is ended by its handle, and none is left wh
     r.attempts().map((row) => [row.outcome, row.error]),
     jobs.map(() => ["failed", STOPPED]),
   );
+});
+
+test("a halt ends everything the child started: a program that works through a helper of its own is stopped by a cancel and by a stop, and the helper is gone with it — a helper that ignores the term too", { timeout: PATIENCE }, async (t) => {
+  const r = rig(t);
+  const of = (key: "pid" | "grandchild", at: number): number => Number(talkerSaid(r).filter((line) => line[key] !== undefined)[at]?.[key]);
+  // Less than a helper lives by itself (A_WHILE): what is gone within this was ended by the halt.
+  const BY_THE_HALT = 5000;
+  // What a stop waits for the kill, where a stop is a signal (§6.12): the term has this long to be answered.
+  const KILL_GRACE_MS = 2000;
+
+  // A cancel of the job while the program and its helper run (§6.2.9).
+  const cancelled = r.task();
+  const first = startReal(r, { env: { TALK_FOREVER: A_WHILE, TALK_WITH_CHILD: A_WHILE } });
+  await until(() => talkerSaid(r).some((line) => line.grandchild !== undefined), "the program to say its helper", PATIENCE);
+  const program = of("pid", 0);
+  const helper = of("grandchild", 0);
+  // No helper outlives the test, wherever it stopped.
+  t.after(() => endProcess(helper));
+  assert.deepEqual([alive(program), alive(helper), r.queue.get(cancelled.id)?.status], [true, true, "leased"]);
+  r.queue.cancel(cancelled.id);
+  await until(() => r.queue.get(cancelled.id)?.status === "cancelled", "the job to end cancelled", PATIENCE);
+  await until(() => !alive(program) && !alive(helper), "the program and its helper to be gone", BY_THE_HALT);
+  await stopped(first);
+
+  // A stop of the server while another program runs with a helper that ignores a term (§6.12, step 6). Where a stop is a signal, the program ends at it, and what is left of its group two seconds later: the stop waits for that kill, for a server which stops does not go before it. On Windows the tree is ended by a program of the system, which goes on whatever becomes of this process.
+  const stoppedJob = r.task();
+  // The helper says when it is as its environment says: before that a term reaches a program still starting, which has no handler for it.
+  const ready = r.file("helper-ready");
+  const second = startReal(r, { env: { TALK_FOREVER: A_WHILE, TALK_WITH_CHILD: A_WHILE, TALK_IGNORE_TERM: "1", TALK_READY_FILE: ready } });
+  await until(() => talkerSaid(r).filter((line) => line.grandchild !== undefined).length === 2 && existsSync(ready), "the second program to say its helper, and the helper to be ready", PATIENCE);
+  const stubborn = of("grandchild", 1);
+  t.after(() => endProcess(stubborn));
+  assert.deepEqual([alive(of("pid", 1)), alive(stubborn), r.queue.get(stoppedJob.id)?.status], [true, true, "leased"]);
+  const askedAt = Date.now();
+  await stopped(second);
+  assert.deepEqual([alive(of("pid", 1)), second.state().running.length], [false, 0], "the program ended with the stop");
+  assert.deepEqual([r.queue.get(stoppedJob.id)?.status, r.queue.get(stoppedJob.id)?.error], ["queued", `after 1 attempt: ${STOPPED}`]);
+  // The helper lives on by itself for A_WHILE, and hears a term: that it is gone within BY_THE_HALT says the halt ended it, and nothing else.
+  // Where a stop is a signal, the end of the attempt waited for the kill, two seconds after the term: a server which stops, and whose process ends when nothing is left to wait for, does not go before it.
+  if (process.platform !== "win32") assert.ok(Date.now() - askedAt >= KILL_GRACE_MS - 100, `the stop waited for the kill: ${Date.now() - askedAt} ms`);
+  await until(() => !alive(stubborn), "the helper that ignored the term to be gone", BY_THE_HALT);
 });
 
 test("what a child wrote is kept in part: its last 20 lines, and the message of its failure holds them", { timeout: PATIENCE }, async (t) => {

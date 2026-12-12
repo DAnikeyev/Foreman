@@ -91,15 +91,17 @@ test("stop with a real program that answers as this company's server and stops f
   assert.equal(existsSync(r.file(SERVER)), false);
 });
 
-test("a real server ends an interrupt and a term from the system as it answers POST /api/stop: with the code 0 by itself, its file removed and the event app.stopped written; on Windows, where no signal is answered, the same kill ends it at once, and its file stays", async (t) => {
+test("a real server ends an interrupt, a term and a hang-up from the system as it answers POST /api/stop: with the code 0 by itself, its file removed and the event app.stopped written; on Windows, where no signal is answered, the same kill ends it at once, and its file stays", async (t) => {
   const r = rig(t);
   const said: string[] = [];
-  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  // A hang-up is sent where the system has it: Windows has no signal to send for it.
+  const signals = ["SIGINT", "SIGTERM", ...(process.platform === "win32" ? [] : ["SIGHUP"])] as NodeJS.Signals[];
+  for (const signal of signals) {
     const child = startCli(r, ["serve", "--root", r.world.root, "--port", "0"], { env: { FOREMAN_ROOT: "" } });
     const line = await child.first();
     const file = serverFileOf(r);
     assert.deepEqual([line.port, file.pid], [file.port, child.pid], `${signal}: its line and its file say the port and the process`);
-    // From the system, as an interrupt of the keyboard and a `kill` of the shell give it: by the pid, never by a name.
+    // From the system, as an interrupt of the keyboard, a `kill` of the shell and a terminal that closes give it: by the pid, never by a name.
     process.kill(child.pid, signal);
     await until(() => !alive(child.pid), `${signal}: the server to end`, PATIENCE);
     const ended = await child.ended;
