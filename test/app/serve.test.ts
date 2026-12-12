@@ -1,4 +1,4 @@
-// What `serve` runs (§7.13, tests 7, 8, 13, 15 and 16): the server listens before anything is started,
+// What `serve` runs (§7.13): the server listens before anything is started,
 // says of itself what the launcher reads, stops from each of its roads with nothing left behind, and
 // undoes what it started when a step fails on the way. The clock is the test's; a look is 20 ms of the machine.
 import assert from "node:assert/strict";

@@ -1,5 +1,5 @@
 // The transports by name (§6.12), the one that is built in, and the two settings sections of this area
-// (§6.23): tests 1, 2 and 27 of section 7.7.
+// (§6.23; §7.7).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { changeSettings, readSettings, recentEvents } from "../../src/core/index.ts";

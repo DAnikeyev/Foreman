@@ -1,4 +1,4 @@
-// The worker procedure (§6.14): test 26 of section 7.7, and what makes the text of a company its own.
+// The worker procedure (§6.14; §7.7), and what makes the text of a company its own.
 // The procedure lives in the company folder: a session is started with the text of one command, and
 // nothing of it is typed into a scheduler.
 import assert from "node:assert/strict";

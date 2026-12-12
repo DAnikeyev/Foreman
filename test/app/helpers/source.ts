@@ -1,4 +1,4 @@
-// A file of source read as code, for the structure tests (§7.13, tests 32 to 38): its comments are taken
+// A file of source read as code, for the structure tests (§7.13): its comments are taken
 // out, so that what is only said is not taken for what is done; its strings, template literals and
 // regular expressions are told from its code; and its imports are listed with what they name. And the
 // files of the repository, by paths relative to its root and with forward slashes, on every system.

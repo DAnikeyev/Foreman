@@ -1,4 +1,4 @@
-// transports.json (§6.5.6) read and checked: tests 3 and 4 of section 7.7. What is wrong is refused by
+// transports.json (§6.5.6, §7.7) read and checked. What is wrong is refused by
 // a message that names the file, the transport and the field, and says what to give.
 import assert from "node:assert/strict";
 import { test } from "node:test";

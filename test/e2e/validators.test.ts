@@ -1,4 +1,4 @@
-// The validators of the example, at work (docs/ARCHITECTURE.md, section 7.14, test 3): what a worker
+// The validators of the example, at work (docs/ARCHITECTURE.md, section 7.14): what a worker
 // wrote is checked by code before the job is accepted, and a refusal names the file and what to fix.
 // All of it is on the clock of the test and in the process of the test: the kernel, the module of the
 // company and the ledger. No model is called.

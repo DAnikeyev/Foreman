@@ -1,4 +1,4 @@
-// The command line's `serve` as a process of the machine, through the real `deps` (§6.21; test 14 of §7.13):
+// The command line's `serve` as a process of the machine, through the real `deps` (§6.21; §7.13):
 // the process prints one line when its server listens, ends with the code 0 by itself once the server was
 // stopped over the page with the token of `server.json`, and on a port that is taken says so and ends
 // with the code 1, having written nothing. A second company stands beside the first: a server of another

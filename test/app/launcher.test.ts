@@ -1,4 +1,4 @@
-// `start` of the launcher with everything it talks to faked (§6.21; tests 17 to 21 and 28 of §7.13): what it
+// `start` of the launcher with everything it talks to faked (§6.21; §7.13): what it
 // gives node when it starts the server, and what it lets go; when the page is opened and when never; which
 // port it asks, and how long it waits, by a clock the test moves. `stop` and the probe are in
 // launcher-stop.test.ts; a real start, a hard stop and a restart are in restart.test.ts, with the real server.

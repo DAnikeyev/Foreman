@@ -68,7 +68,7 @@ const ACTS = ["Take", "Cancel", "Retry", "Park", "Done"] as const;
 const ON_A_JOB = [...ACTS, "Open"];
 
 test("on a job: every act the board offers, the queue takes through the server", async (t) => {
-  // How many jobs of the fixture offer each act: the table of test 18.
+  // How many jobs of the fixture offer each act: the table of test 18 of board.test.ts.
   const offered: Record<string, number> = { Take: 3, Cancel: 10, Retry: 5, Park: 4, Done: 1 };
   for (const act of ACTS) {
     const { r, made, rendered } = await full(t);

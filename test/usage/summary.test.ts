@@ -1,4 +1,4 @@
-// The sums of the usage (§7.9, tests 8 to 10): what a summary counts, how its breakdowns add up,
+// The sums of the usage (§7.9): what a summary counts, how its breakdowns add up,
 // and the window of a day. The attempts are the real queue's; the sums are checked against rows
 // added up by hand, and never against the area's own arithmetic.
 import assert from "node:assert/strict";

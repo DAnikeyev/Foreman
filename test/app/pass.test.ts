@@ -1,4 +1,4 @@
-// A server of an app does the work of the company from end to end (§7.13, tests 9, 10 and 11): a headless
+// A server of an app does the work of the company from end to end (§7.13): a headless
 // transport in force has a real child of the shared fake worker program take a job and report it; a run
 // started over the page goes on by itself to the gate and past it; and the settings of the page are
 // what the queue reads at its next lease. No model is called: the worker is the fake program of the tests.

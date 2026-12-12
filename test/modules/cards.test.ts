@@ -1,5 +1,5 @@
 // What the cards say: a role's schedule and what it manages, every spec in words, a form for every
-// section of the settings (§7.12, tests 20 and 21); what the health card says of the transport and
+// section of the settings (§7.12); what the health card says of the transport and
 // what the tick queue lists; and that the page stays open on a company whose file is empty or wrong.
 
 import assert from "node:assert/strict";

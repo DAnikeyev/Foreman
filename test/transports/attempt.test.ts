@@ -1,7 +1,7 @@
 // A headless transport with a fake for the program it starts (§6.12): how the attempt of a job ends,
-// by what the child did and by what the transport or the operator asked for. Tests 6, 7, 8, 9, 12 and
-// 16 of section 7.7. The child is a fake here, and no program runs: how a job is taken is in
-// headless.test.ts, and a real child in headless-process.test.ts.
+// by what the child did and by what the transport or the operator asked for (§7.7). The child
+// is a fake here, and no program runs: how a job is taken is in headless.test.ts, and a real child in
+// headless-process.test.ts.
 import assert from "node:assert/strict";
 import { statSync } from "node:fs";
 import { test } from "node:test";
