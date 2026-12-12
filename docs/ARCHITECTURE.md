@@ -471,6 +471,8 @@ In both cases `error` is `after {n} attempt{s}: {reason}`, the lease columns are
 
 A tick that fails fails its stage and its run (§6.3). A task that fails stays on the board in **Done** until the operator retries or cancels it.
 
+**What follows.** Every attempt that ends badly counts today, whatever failed. The classes of a failure and what each costs an attempt, a transport that is broken or spent, the files of a job kept apart in a worktree, and the ledger checked and brought back are designed in `docs/FALLBACK.md`; nothing of it is built.
+
 #### 6.2.7 Lease expiry
 
 A lease that ran out is ended when something looks: at the start of `leaseNext`, `leaseMany`, `lease`, `complete` and `fail`, and by the sweep of the server every 30 s (§6.20, §7.8). `expire()` ends every `leased` job whose `leaseUntil` is not after now: released with the reason `the lease ran out` (J5 or J6), or `cancelled` when `cancelRequested` is set (J7). It returns how many it ended.
@@ -4347,6 +4349,7 @@ This area has no declarations and no exports.
 | `docs/COMPARISON.md` | Foreman beside its neighbours on the same questions, every row with the page it was read from |
 | `docs/FAN-OUT.md` | What a fan-out costs, the rule to decide it by, and the design of the reading task on the queue: a design, of which nothing is built |
 | `docs/TRIGGERS.md` | What may start work beyond a timer, a hand and the work itself — a message, a change under the root, a rule on the event log, a condition on a timer —, all through one door: a design, of which nothing is built |
+| `docs/FALLBACK.md` | What happens when something goes wrong: the classes of a failure and what each costs an attempt, a transport broken or spent, a worktree a job, the ledger checked and brought back: a design, of which nothing is built |
 
 **The quick start** in `README.md` is what a newcomer runs alone in five minutes, each step one command, and each command was run before it was written there: install from a clone (`npm install`, `npm run build`, and the command on the path with `npm link`, or `node dist/cli/main.js`), a copy of `examples/research-desk`, `foreman doctor`, the example's fake transport in force before the server starts, `foreman start`, `foreman run start` with the run waiting at the gate, `foreman run continue`, `foreman stop`. It says in one line what the process never does (§1.1), and it names the example folder.
 
