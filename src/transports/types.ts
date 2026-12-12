@@ -107,3 +107,44 @@ export interface WorkerSteps {
   visit(as: string): void;
   list(): WorkerView[];
 }
+
+/** What waking says of what it started. */
+export interface Woken {
+  /** Of the process the command started; null when the system gave none. */
+  pid: number | null;
+}
+
+/**
+ * Runs the wake command of the company once for the job `id`. Throws Refusal (404, 409); ConfigError
+ * where the program cannot be started and the fault is the command's; ForemanError (`wake.failed`) for
+ * any other start that failed. Nothing of the log is thrown once the command was started.
+ */
+export type WakeWorker = (id: string) => Promise<Woken>;
+
+/** What the started command looks like: node:child_process `ChildProcess` is one, and so is a test's fake. */
+export interface Woke {
+  readonly pid: number | null;
+  /** Resolves with the code the command ended with — null where it was stopped, for the system gives none; rejects when it could not be started. */
+  readonly exited: Promise<{ code: number | null }>;
+}
+
+/** How the command is started, whatever starts it: with no window and no shell, detached, and with nothing piped — so that the process which started it is free to end. */
+export interface WokeOptions {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  windowsHide: true;
+  shell: false;
+  detached: true;
+  stdio: "ignore";
+}
+
+/** node:child_process `spawn` unless a test gives a fake. It is called with no shell and no window, and detached. */
+export type Waker = (file: string, args: string[], options: WokeOptions) => Woke;
+
+/** What the wake may be given by a test. Left out, both are the machine's own. */
+export interface WakeOptions {
+  /** node:child_process `spawn` unless a test gives a fake. */
+  spawn?: Waker;
+  /** A wait of one tick, by default: the answer of a wake waits for it, in which a program that cannot be started is said. */
+  tick?(): Promise<void>;
+}

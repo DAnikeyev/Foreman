@@ -3,8 +3,11 @@
 // message is the function's own.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextId } from "../../src/core/index.ts";
+import { nextId, Refusal } from "../../src/core/index.ts";
 import type { Job } from "../../src/jobs/index.ts";
+import type { StateDocument } from "../../src/http/index.ts";
+import { wakeWorkerOf } from "../../src/transports/index.ts";
+import type { WakeWorker } from "../../src/transports/index.ts";
 import { answer, failure, rig } from "./helpers/rig.ts";
 import { leased, queuedRun, task, todo } from "./helpers/rows.ts";
 
@@ -214,4 +217,57 @@ test("26. POST /api/jobs/{id}/done on a task with a body without ok: 400 with th
   assert.equal(r.queue.get(taskJob.id)?.status, "leased", "the task is still with ann");
   assert.equal(r.posts(), 1, "one POST was answered: the note on the to-do");
   assert.equal(r.wakes(), 1);
+});
+
+test("POST /api/jobs/{id}/wake asks the token; a company that gives no wake command refuses before anything is started; one that gives it answers what the wake says, and the state says the command is there (§6.12)", async (t) => {
+  const plain = await rig(t);
+  const job = task(plain, "Waiting for a worker");
+  assert.equal((await plain.post(`/api/jobs/${job.id}/wake`, {}, null)).status, 403, "a change of the company asks the token like any other");
+  const refused = await plain.post(`/api/jobs/${job.id}/wake`, {});
+  assert.equal(refused.status, 409);
+  assert.deepEqual(failure(refused), {
+    ok: false,
+    error: "the company gives no wake command: put commands.wake in company/config/company.json, a command line as transports.json writes one",
+  });
+  assert.equal(plain.posts(), 0);
+  assert.equal(answer<StateDocument>(await plain.get("/api/state")).company.wake, false, "and the page knows not to offer the control");
+
+  // With the command: the wake the composition root made runs, and what it says is the answer of the row.
+  const asked: string[] = [];
+  const waking = await rig(t, {
+    world: { company: { commands: { wake: ["{node}", "company/wakers/wake.mjs", "{job}"] } } },
+    http: {
+      wakeWorker: async (id) => {
+        asked.push(id);
+        if (id === "j-nope") throw new Refusal(404, `no job ${id}`);
+        return { pid: 4242 };
+      },
+    },
+  });
+  const missing = await waking.post("/api/jobs/j-nope/wake", {});
+  assert.equal(missing.status, 404);
+  assert.deepEqual([failure(missing), asked], [{ ok: false, error: "no job j-nope" }, ["j-nope"]]);
+  // The body is read before the wake is made.
+  const extra = await waking.post("/api/jobs/j-nope/wake", { now: true });
+  assert.equal(extra.status, 400);
+  assert.deepEqual(asked, ["j-nope"]);
+  const waiting = task(waking, "Waiting too");
+  const woken = await waking.post(`/api/jobs/${waiting.id}/wake`, {});
+  assert.equal(woken.status, 200, woken.text);
+  assert.deepEqual([answer(woken), waking.queue.get(waiting.id)?.status, asked], [{ ok: true, pid: 4242 }, "queued", ["j-nope", waiting.id]]);
+  assert.equal(answer<StateDocument>(await waking.get("/api/state")).company.wake, true);
+
+  // A program that is not there, started by the machine's own spawn through the real wake: a setting of the company that is wrong, answered as one is (400) and not as a failure of the server's. Nothing was started.
+  let real: WakeWorker = () => Promise.reject(new Error("the wake was not made"));
+  const absent = await rig(t, { world: { company: { commands: { wake: ["foreman-no-such-program", "{job}"] } } }, http: { wakeWorker: (id) => real(id) } });
+  real = wakeWorkerOf(absent.ctx) ?? real;
+  const nobody = task(absent, "Waiting for nobody");
+  const notThere = await absent.post(`/api/jobs/${nobody.id}/wake`, {});
+  assert.equal(notThere.status, 400, notThere.text);
+  assert.deepEqual(failure(notThere), {
+    ok: false,
+    error:
+      "company/config/company.json: commands.wake: the program could not be started: spawn foreman-no-such-program ENOENT. It is not there as the command names it, or it may not be run",
+  });
+  assert.equal(absent.queue.get(nobody.id)?.status, "queued");
 });

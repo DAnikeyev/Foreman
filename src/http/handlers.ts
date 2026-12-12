@@ -5,7 +5,7 @@
 import type { Ctx, SettingsSection } from "../core/index.ts";
 import type { Queue } from "../jobs/index.ts";
 import type { Timers } from "../timers/index.ts";
-import type { WorkerSteps } from "../transports/index.ts";
+import type { WakeWorker, WorkerSteps } from "../transports/index.ts";
 import { HttpError } from "./security.ts";
 import type { DrawerCard, HttpViews, RouteDef, StateDocument } from "./types.ts";
 
@@ -26,6 +26,8 @@ export interface Deps {
   timers: Timers;
   /** Notes the visit of a worker (§6.13): what the two rows that take a job call before they lease. */
   workerSteps: WorkerSteps;
+  /** Runs the wake command of the company for a job (§6.12); null when the company gives none. */
+  wakeWorker: WakeWorker | null;
   settingsSections: SettingsSection[];
   views: HttpViews;
   /** The cards that draw a drawer, by what they draw. */

@@ -108,7 +108,7 @@ test("30. an unknown field: ConfigError with the file, the field and the list", 
   t.after(() => removeDir(root));
   const cases: [given: unknown, message: string][] = [
     [{ name: "Desk", queue: { attempts: 4 } }, `${AT}unknown field "queue": the fields are name, tokenHeader, ids, cli, commands, server, paths, limits, modules, routine. What changes while the company runs is kept in the ledger and not in this file: change it with "settings set"`],
-    [{ commands: { run: "x" } }, `${AT}commands: unknown field "run": the fields are worker, next, done, fail, delegate`],
+    [{ commands: { run: "x" } }, `${AT}commands: unknown field "run": the fields are worker, next, done, fail, delegate, wake`],
     [{ paths: { foo: "a" } }, `${AT}paths: unknown field "foo": the fields are state, instructions, automation`],
     [{ limits: { promptChars: 16000, budget: 5 } }, `${AT}limits: unknown field "budget": the fields are promptChars, taskChars, reportBytes, bodyBytes`],
     [{ ids: { run: "r-", job: "j-", tick: "t-" } }, `${AT}ids: unknown field "tick": the fields are run, job`],
@@ -138,6 +138,11 @@ test("31. a field of the wrong shape: the message quotes what was given", (t) =>
     [{ ids: { job: "j!" } }, `${AT}ids.job: must be 1 to 6 characters, each a letter, a digit or a dash (got "j!")`],
     [{ cli: "" }, `${AT}cli: must be a non-empty text (got "")`],
     [{ cli: null }, `${AT}cli: must be a non-empty text (got null)`],
+    // The wake command is the one command of the file that is started, and it is a list (§6.12); that its program is no script of a shell is said by the transports, where every command line is checked.
+    [{ commands: { wake: "node wake.mjs" } }, `${AT}commands.wake: must be an array of strings, the program first and its arguments after (got "node wake.mjs")`],
+    [{ commands: { wake: [] } }, `${AT}commands.wake: must hold at least the program, and its arguments after (got [])`],
+    [{ commands: { wake: ["node", " "] } }, `${AT}commands.wake[1]: must be a non-empty text (got " ")`],
+    [{ commands: { wake: ["node", 5] } }, `${AT}commands.wake[1]: must be a non-empty text (got 5)`],
     [{ server: { port: 70000 } }, `${AT}server.port: must be a whole number from 0 to 65535 (got 70000)`],
     [{ server: { port: -1 } }, `${AT}server.port: must be a whole number from 0 to 65535 (got -1)`],
     [{ server: { port: 8787.5 } }, `${AT}server.port: must be a whole number from 0 to 65535 (got 8787.5)`],

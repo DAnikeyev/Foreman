@@ -11,7 +11,7 @@ import type { ConfigReader, Finding, Health, HealthInput } from "../health/index
 import { QUEUE_SETTINGS } from "../jobs/index.ts";
 import { DEFAULT_STALE_MS, loadPipelines } from "../pipeline/index.ts";
 import { createRoles } from "../roles/index.ts";
-import { loadTransports, transportSettings, WORKER_SETTINGS } from "../transports/index.ts";
+import { loadTransports, readWakeCommand, transportSettings, WORKER_SETTINGS } from "../transports/index.ts";
 import { usageSummary } from "../usage/index.ts";
 import { noMore, whole } from "./args.ts";
 import type { Handler, Scope } from "./run.ts";
@@ -24,7 +24,9 @@ const CONFIGS: readonly ConfigReader[] = [
   {
     file: "company/config/company.json",
     read: (ctx) => {
-      loadCompany(ctx.root);
+      const company = loadCompany(ctx.root);
+      // The one command of the file that Foreman starts itself, by the rules of every command line, as the app reads it (§6.12): what would refuse a start is a finding here, before one is asked for.
+      if (company.commands.wake !== undefined) readWakeCommand(company.commands.wake);
     },
   },
   {

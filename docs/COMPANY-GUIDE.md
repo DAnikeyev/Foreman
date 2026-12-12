@@ -49,6 +49,7 @@ The example's file is two lines — a name and its one module; everything else h
 | `commands.done` | `{cli} tick done {job} --ok {file}` | The report; the file is checked before the job is accepted |
 | `commands.fail` | `{cli} tick done {job} --fail "{reason}"` | How a worker says the work cannot be finished |
 | `commands.delegate` | `{cli} task add {role} "{task}" --parent {job} --as {worker}` | How a manager queues a task for a role it was granted |
+| `commands.wake` | none | What **Wake a worker** runs: a program and its arguments, a list as `transports.json` writes a command, with `{node}`, `{root}`, `{job}` and `{role}` between braces (under "The transports and the worker procedure"). Without it the console offers no such control |
 | `server.port` | `8787` | The console's port, on the loopback address alone; `0` takes any free port |
 | `paths.state` | `company/state` | Where the ledger and the server's files go |
 | `paths.instructions` | `company/config/instructions.md` | The standing instructions |
@@ -147,7 +148,7 @@ In a report in markdown, **every line that begins `Needs the operator:` becomes 
 
 The board's four columns are the job's seven states folded for you: **Queued** holds `queued` and `parked`, **Running** holds `leased`, **For you** holds the open to-dos, **Done** holds `done`, `failed` and `cancelled`. A to-do is yours alone: it is never leased to a worker. You open one from a report line, from a gate of a run, from health when no worker has come, or yourself: `foreman todo add "{title}"`, and end it with `foreman job done {id}` or the button on the board.
 
-What else is yours: `foreman task add {role} "{text}"` queues a task; `job cancel`, `job park`, `job retry` hold and release a task; a job a worker holds is cancelled by request — it ends when the worker reports or its lease runs out, never under its feet. The queue is fair by design: a tick of a run and a task of a role alternate, so a busy pipeline never starves the roles and a busy role never starves the pipeline (§6.2.4).
+What else is yours: `foreman task add {role} "{text}"` queues a task; `job cancel`, `job park`, `job retry` hold and release a task; **Wake a worker**, on the drawer of a job that is queued, opens a session for it when `company.json` gives `commands.wake` (under "The transports and the worker procedure"); a job a worker holds is cancelled by request — it ends when the worker reports or its lease runs out, never under its feet. The queue is fair by design: a tick of a run and a task of a role alternate, so a busy pipeline never starves the roles and a busy role never starves the pipeline (§6.2.4).
 
 ## Health and doctor
 
@@ -219,6 +220,12 @@ With `bridge` in force, nobody starts a worker: a session does. The procedure a 
 **Several jobs at once.** `foreman tick next --as {name} --count {n}` leases up to n ready jobs in one transaction and prints `jobs` and `count` instead of `job`: for a session that hands the jobs to helpers of its own and reports each with its own `tick done`. The most one call takes is the setting `queue.batchMax` (4); a greater count is refused, with a message that names it, and nothing is leased. Where single leases alternate between a tick and a task, so does a batch: a task never waits behind more than one tick of it. As `tick next` without a count, a batch opens no sitting.
 
 A headless transport in force means no session at all: Foreman writes the whole prompt to a file under `company/state/prompts/`, starts the program of `transports.json` once for the job, `concurrency` at a time, and reports for it when it exits — code checks the report either way. A child is stopped 10 seconds before its job's lease would end; a lease is 30 minutes (`queue.leaseMinutes`) and has no renewal in version 0: work that needs longer reports `--fail` with the reason, and the job comes back. When the transport halts a worker program — its lease, your cancel of the job, a stop of the server — it ends that program **and everything the program started of its own**: on Linux and macOS each program leads a process group and the stop reaches the group (a term first, a kill two seconds later — and the server waits for that kill before it goes); on Windows its process tree is ended. Two things a halt does not reach: a helper that makes a process group of its own, and on Windows a helper whose parent already ended. On Linux and macOS a program that traps the term has those two seconds to put its own helpers away; on Windows the tree ends at once. A terminal that is closed while it runs `foreman serve` stops the server as `foreman stop` does, and its workers with it.
+
+**Wake a worker.** With `bridge` in force a job waits until a session asks for it. To open one from the console, give `commands.wake` in `company.json` — a program and its arguments, never a shell line — and **Wake a worker** is on the drawer of every job that is queued; `POST /api/jobs/{id}/wake` does the same from a script, with the token as on every POST. It runs the command once for that job, in the root of the company, with `{node}` (the running node), `{root}`, `{job}` and `{role}` filled, and then lets it go: nothing waits for it and nothing stops it, because what it opens is a session that must outlive the console that asked for it. It leases nothing — the session takes the job as any worker does — and the log gets one line, `job.woken`; if the command ends with a code other than 0, or is stopped, one line more. A program that is not there, or that may not be run, is refused as a wrong setting is, and `foreman doctor` says so before anybody asks for a worker: check `commands.wake` against what your machine can start. What it starts is yours: the script of the company that opens a session as your machine opens one, and ends at once, leaving the session to run.
+
+```json
+"commands": { "wake": ["{node}", "company/wakers/open.mjs", "{root}", "{job}", "{role}"] }
+```
 
 ## The console
 

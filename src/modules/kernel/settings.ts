@@ -60,7 +60,9 @@ function fromTheFile(company: CompanyConfig): Html {
     ["Limits", `a prompt ${company.limits.promptChars} characters; a task ${company.limits.taskChars}; a written file ${company.limits.reportBytes} bytes; a request body ${company.limits.bodyBytes} bytes`],
     ["Modules", company.modules.length === 0 ? "none" : company.modules.join(", ")],
     ["The pipeline of the routine", company.routine.pipeline ?? "the first of company/config/pipeline.json"],
-    ...Object.entries(company.commands).map(([name, template]): [string, string] => [`The ${name} command`, template]),
+    ...(["worker", "next", "done", "fail", "delegate"] as const).map((name): [string, string] => [`The ${name} command`, company.commands[name]]),
+    // The one command of the file that Foreman starts itself (§6.12), written as a list: shown as the line it is, or as none.
+    ["The wake command", company.commands.wake === undefined ? "none: no worker is woken from the page" : company.commands.wake.join(" ")],
   ];
   return html`<h3>Changed by hand</h3>
     <p class="small muted">These live in company/config/company.json and nowhere else: the page changes none of them. The file is read when a process starts.</p>

@@ -24,7 +24,6 @@ const MOST_AT_ONCE = 8;
 const THE_ROOT = ".";
 /** The placeholders a command may hold (§6.5.6), in the order every message lists them. */
 const PLACEHOLDERS = ["node", "root", "promptFile", "prompt", "job"];
-const PLACEHOLDER_LIST = PLACEHOLDERS.map((one) => `{${one}}`).join(", ");
 /** A placeholder between braces, with a word inside. A brace that opens no word is a character of an argument, and is left alone. */
 const BRACED = /\{([A-Za-z][A-Za-z0-9]*)\}/g;
 /** The two endings of the scripts of the platform's shell (§6.5.6), apart from the message that refuses them. */
@@ -41,8 +40,9 @@ function shown(value: unknown): string {
   }
 }
 
-function refuse(where: string, what: string, got: unknown): never {
-  throw new ConfigError(`${FILE}: ${where}: ${what} (got ${shown(got)})`);
+/** `file` is the file the value was read from, as a message names it: another than this one for the one command of company.json that is a command line. */
+function refuse(where: string, what: string, got: unknown, file: string = FILE): never {
+  throw new ConfigError(`${file}: ${where}: ${what} (got ${shown(got)})`);
 }
 
 /** A text that says something: it is kept trimmed. */
@@ -66,27 +66,39 @@ function path(where: string, value: unknown): string {
   return value;
 }
 
-/** The command line: the program first, its arguments after. The program is no script of a shell, and every word between braces is a placeholder. */
-function command(where: string, value: unknown): string[] {
-  if (!Array.isArray(value)) return refuse(where, "must be an array of strings, the program first and its arguments after", value);
-  if (value.length === 0) return refuse(where, "must hold at least the program, and its arguments after", value);
+/** The command line: the program first, its arguments after. The program is no script of a shell, and every word between braces is one of `placeholders`. `file` is the file it was read from, as a message names it. */
+function command(where: string, value: unknown, file: string = FILE, placeholders: readonly string[] = PLACEHOLDERS): string[] {
+  const list = placeholders.map((one) => `{${one}}`).join(", ");
+  if (!Array.isArray(value)) return refuse(where, "must be an array of strings, the program first and its arguments after", value, file);
+  if (value.length === 0) return refuse(where, "must hold at least the program, and its arguments after", value, file);
   return value.map((one: unknown, index: number): string => {
     const at = `${where}[${index}]`;
-    if (typeof one !== "string") return refuse(at, "must be a text", one);
+    if (typeof one !== "string") return refuse(at, "must be a text", one, file);
     if (index === 0) {
-      if (one.trim() === "") return refuse(at, "must name the program to start", one);
+      if (one.trim() === "") return refuse(at, "must name the program to start", one, file);
       const program = one.trim().toLowerCase();
       if (SHELL_SCRIPT.some((ending) => program.endsWith(ending))) {
-        throw new ConfigError(`${FILE}: ${where}: a .cmd or .bat program needs a shell, which Foreman never uses: start it with "{node}" and the script it runs`);
+        throw new ConfigError(`${file}: ${where}: a .cmd or .bat program needs a shell, which Foreman never uses: start it with "{node}" and the script it runs`);
       }
     }
     for (const match of one.matchAll(BRACED)) {
-      if (!PLACEHOLDERS.includes(match[1])) {
-        throw new ConfigError(`${FILE}: ${at}: ${match[0]} is not a placeholder: the placeholders are ${PLACEHOLDER_LIST}`);
+      if (!placeholders.includes(match[1] ?? "")) {
+        throw new ConfigError(`${file}: ${at}: ${match[0]} is not a placeholder: the placeholders are ${list}`);
       }
     }
     return one;
   });
+}
+
+/** What `commands.wake` of company.json may hold between braces (§6.12), in the order every message lists them. */
+const WAKE_PLACEHOLDERS = ["node", "root", "job", "role"];
+
+/**
+ * `commands.wake` of company.json (§6.12): the one command of that file that Foreman starts itself, a
+ * command line as this file writes one, checked by the same rules. Throws ConfigError.
+ */
+export function readWakeCommand(value: readonly string[]): string[] {
+  return command("commands.wake", value, "company/config/company.json", WAKE_PLACEHOLDERS);
 }
 
 /** What the child is given beside the environment: a name of a variable and its value, as texts. Never a secret: the file is committed. */

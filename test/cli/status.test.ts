@@ -196,6 +196,14 @@ test("18. doctor: nothing answers on the port of the company: server.absent; wit
   );
   // The command goes right all the same, so that the operator can right it: `status` says the problem.
   assert.deepEqual((await wrong.run("status")).line.health, { status: "problem", problems: 1, warnings: 0 });
+  // The one command of company.json that Foreman starts itself is read by the rules of every command line, as the app reads it (§6.12): a server would refuse to open on it.
+  const waker = rig(t, { world: { company: { commands: { wake: ["waker.cmd", "{job}"] } } } });
+  const notStarted = await waker.run("doctor");
+  assert.equal(notStarted.code, 1);
+  assert.equal(
+    findingOf(notStarted.line, "config.invalid").message,
+    'company/config/company.json: commands.wake: a .cmd or .bat program needs a shell, which Foreman never uses: start it with "{node}" and the script it runs',
+  );
 
   // A warning alone: the oldest ready job has waited for half of the idle time, and no worker came.
   const waiting = rig(t);

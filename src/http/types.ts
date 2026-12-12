@@ -4,7 +4,7 @@ import type { JobView, Queue } from "../jobs/index.ts";
 import type { RunView } from "../pipeline/index.ts";
 import type { RoleView } from "../roles/index.ts";
 import type { TimerRow, Timers } from "../timers/index.ts";
-import type { TransportState, WorkerView } from "../transports/index.ts";
+import type { TransportState, WakeWorker, WorkerView } from "../transports/index.ts";
 import type { UsageSummary } from "../usage/index.ts";
 
 /** HTML built with the kernel's `html` tag or `raw` (§7.12): the only text a card may put on the page. */
@@ -13,7 +13,8 @@ export type Html = string & { readonly kind: "html" };
 export interface StateDocument {
   now: string;
   app: { pid: number; startedAt: string; uptimeSeconds: number; root: string; version: string };
-  company: { name: string };
+  /** Whether `commands.wake` is given in company.json (§6.12): the page shows **Wake a worker** only then. */
+  company: { name: string; wake: boolean };
   settings: Settings;
   health: Health;
   /** At most 200: the open ones first in the order of the board (§6.19); then the ended, newest first. */
@@ -142,6 +143,8 @@ export interface HttpOptions {
   settingsSections: SettingsSection[];
   views: HttpViews;
   actions: HttpActions;
+  /** Runs the wake command of the company for a job (§6.12); null when the company gives none, and then the row of a wake refuses. */
+  wakeWorker?: WakeWorker | null;
   /** The company's `server.port` unless given; 0 takes any free port. */
   port?: number;
   /** 24 random bytes in hex unless given. */

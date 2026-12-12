@@ -142,6 +142,8 @@ export async function startServe(app: App, options?: ServeOptions): Promise<Serv
     slices: [...app.modules.slices],
     settingsSections: sections,
     views,
+    // Null when the company gives no wake command (§6.12): the row of a wake then refuses, and the page shows no control.
+    wakeWorker: app.wakeWorker,
     actions: {
       wake: () => app.engine.wake(),
       stop: () => stop(),

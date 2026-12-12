@@ -91,6 +91,7 @@ export async function createHttp(ctx: Ctx, options: HttpOptions): Promise<HttpHa
     queue: options.queue,
     timers: options.timers,
     workerSteps: createWorkerSteps(ctx, options.queue),
+    wakeWorker: options.wakeWorker ?? null,
     settingsSections: options.settingsSections,
     views: options.views,
     drawers,

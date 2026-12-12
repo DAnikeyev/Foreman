@@ -85,7 +85,8 @@ export function kernelAndSlices(ctx: Ctx, parts: StatePartsBeforeCards): { state
   const kernel: Record<string, unknown> = {
     now: now(ctx),
     app: parts.app,
-    company: { name: ctx.company.name },
+    // Whether a worker can be woken from the page (§6.12): the company gives the command or it does not.
+    company: { name: ctx.company.name, wake: ctx.company.commands.wake !== undefined },
     settings: parts.settings,
     health: parts.health,
     jobs: parts.queue.list({ limit: JOBS }),

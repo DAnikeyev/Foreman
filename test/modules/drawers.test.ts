@@ -14,7 +14,7 @@ import { execute, nextId, tx } from "../../src/core/index.ts";
 import { fill } from "./helpers/company.ts";
 import type { Filled } from "./helpers/company.ts";
 import { elements, read, text } from "./helpers/markup.ts";
-import { asks, buttons, ESCAPED, forbidden, unsaid } from "./helpers/page.ts";
+import { asks, buttons, ESCAPED, forbidden, rows, unsaid } from "./helpers/page.ts";
 import { HOSTILE, rig } from "./helpers/rig.ts";
 import type { Rig } from "./helpers/rig.ts";
 
@@ -165,4 +165,31 @@ test("a report that asks for the operator opens a to-do when its job is accepted
   assert.ok(text(result).includes("Its report opened 1 to-do(s) for the operator:"), text(result));
   assert.equal(buttons(result)[todo]?.["data-drawer"], `/api/drawer/job/${todo}`);
   assert.match(text(drawerOf(r, todo).html), new RegExp(`It came from ${job.id}\\.`));
+});
+
+test("the drawer of a job offers Wake a worker where a worker can be woken — on a job that waits, and only when the company gives the command (§6.12) — and the settings card says what the command is", async (t) => {
+  // Without the command there is no control, whatever the job.
+  const plain = await rig(t);
+  const made = await fill(plain);
+  for (const job of Object.values(made.jobs)) {
+    assert.equal(read(drawerOf(plain, job.id).html).forms.some((one) => text(one.inner) === "Wake a worker"), false, `${job.id} is ${job.status}`);
+  }
+
+  const WAKE = ["{node}", "company/wakers/wake.mjs", "{job}"];
+  const waking = await rig(t, { world: { company: { commands: { wake: WAKE } } } });
+  const all = await fill(waking);
+  const statuses = new Set<string>();
+  for (const job of Object.values(all.jobs)) {
+    statuses.add(job.status);
+    const control = read(drawerOf(waking, job.id).html).forms.find((one) => text(one.inner) === "Wake a worker");
+    assert.equal(control !== undefined, job.status === "queued", `${job.id} is ${job.status}`);
+    if (control !== undefined) {
+      // It asks the page for the row of the wake and says what follows an ok answer; it asks for nothing first, for nothing is ended.
+      assert.deepEqual([control.attrs["data-post"], control.attrs["data-toast"], "data-confirm" in control.attrs], [`/api/jobs/${job.id}/wake`, "A worker was woken", false]);
+    }
+  }
+  assert.equal(statuses.has("queued"), true, "a job that waits was gone through");
+  // The settings card names the command as the line it is; without one, it says there is none.
+  const said = (r: Rig): string[] | undefined => rows(r.render().settings as string).find((cells) => cells[0] === "The wake command");
+  assert.deepEqual([said(waking), said(plain)], [["The wake command", WAKE.join(" ")], ["The wake command", "none: no worker is woken from the page"]]);
 });

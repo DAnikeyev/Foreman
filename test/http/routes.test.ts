@@ -13,7 +13,8 @@ import type { Card, Html, RouteDef, StateDocument } from "../../src/http/index.t
 import type { RunView } from "../../src/pipeline/index.ts";
 import type { RoleView } from "../../src/roles/index.ts";
 import type { TimerFiring, TimerRow } from "../../src/timers/index.ts";
-import type { WorkerView } from "../../src/transports/index.ts";
+import { wakeWorkerOf } from "../../src/transports/index.ts";
+import type { WakeWorker, WorkerView, WokeOptions } from "../../src/transports/index.ts";
 import { usageSummary } from "../../src/usage/index.ts";
 import type { UsageSummary } from "../../src/usage/index.ts";
 import type { Answer } from "../core/helpers/request.ts";
@@ -228,6 +229,35 @@ test("13. every route of the table: its status and the shape of its answer, with
   });
   ask("POST /api/runs/{id}/retry", () => r.post("/api/runs/r-93/retry", {}), (value) => {
     assert.deepEqual([(value.run as RunView).status, (value.run as RunView).stages.map((stage) => stage.status)], ["queued", ["pending", "pending"]]);
+  });
+  // The wake is asked on a company that gives the command (§6.12), with a fake in the place of the spawn: this company gives none, and its row refuses (wake.test.ts).
+  let wake: WakeWorker = () => Promise.reject(new Error("the wake was not made"));
+  const waking = await rig(t, {
+    world: { company: { commands: { wake: ["{node}", "company/wakers/wake.mjs", "{root}", "{job}", "{role}"] } } },
+    http: { wakeWorker: (id) => wake(id) },
+  });
+  const started: { file: string; args: string[]; options: WokeOptions }[] = [];
+  wake =
+    wakeWorkerOf(waking.ctx, {
+      spawn: (file, args, options) => {
+        started.push({ file, args, options });
+        return { pid: 4242, exited: Promise.resolve({ code: 0 }) };
+      },
+    }) ?? wake;
+  asked.set("POST /api/jobs/{id}/wake", async () => {
+    const job = task(waking, "Waiting for a worker");
+    const incoming = await waking.post(`/api/jobs/${job.id}/wake`, {});
+    assert.equal(incoming.status, 200, incoming.text);
+    const value = answer<Record<string, unknown>>(incoming);
+    assert.deepEqual(keysOf("{ pid }: the process the wake command started"), ["pid"]);
+    for (const key of ["pid"]) assert.equal(key in value, true, `pid is in the answer`);
+    const last = started.at(-1);
+    assert.deepEqual([value.pid, last?.file, last?.args], [4242, process.execPath, ["company/wakers/wake.mjs", waking.ctx.root, job.id, "writer"]]);
+    // As a headless transport starts a child (§6.12): no window, no shell, in the root, let go — and then let be.
+    assert.deepEqual([last?.options.cwd, last?.options.windowsHide, last?.options.shell, last?.options.detached, last?.options.stdio], [waking.ctx.root, true, false, true, "ignore"]);
+    assert.deepEqual({ ...last?.options.env }, { ...process.env });
+    // It leases nothing, and it is one line of the log.
+    assert.deepEqual([waking.queue.get(job.id)?.status, recentEvents(waking.ctx.ledger, 1)[0]?.kind], ["queued", "job.woken"]);
   });
   asked.set("POST /api/stop", async () => assert.deepEqual(answer(await r.post("/api/stop", {})), { ok: true }));
 

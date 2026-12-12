@@ -37,8 +37,8 @@ export interface CompanyConfig {
   ids: { run: string; job: string };
   /** How the command line is started on this machine. */
   cli: string;
-  /** The command strings a prompt shows. */
-  commands: { worker: string; next: string; done: string; fail: string; delegate: string };
+  /** The command strings a prompt shows. `wake` is the one command of the file that Foreman starts itself (§6.12): a command line as `transports.json` writes one, absent unless the file gives it. */
+  commands: { worker: string; next: string; done: string; fail: string; delegate: string; wake?: string[] };
   server: { port: number };
   paths: { state: string; instructions: string; automation: string };
   limits: { promptChars: number; taskChars: number; reportBytes: number; bodyBytes: number };
