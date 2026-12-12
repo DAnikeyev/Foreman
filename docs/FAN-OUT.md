@@ -43,20 +43,20 @@ it carries the pieces before it; the right is the price of a parent.
 as long as the calls come closer together than the cache lives. Multiply the left of the rule by `c`, the price of a
 cached read: 0.1 of an ordinary read on most models and 0.05 on some, at both providers, and 0.025 at one. The cache
 also serves fan-out: sessions started at once from one folder build the same start and read one another's cache, so only
-the first child pays for the write — 1.25 times a read for the short life, at both providers, 2 and 2.5 times for the
-long one.
+the first child pays for the write — 1.25 times an ordinary read for the short life, at both providers, 2 and 2.5 times
+for the long one.
 
 **An example, in round numbers:** `s` = 3,000, `g` = 12,000, `t` = 4, `r` = 800, `p` = 2,000.
 
-| N | One session re-reads | With `c` = 0.1 | A parent costs | The cheaper |
+| N | One session re-reads | With `c` = 0.1 | A parent costs | The cheaper, with the cache |
 |---|---|---|---|---|
 | 2 | 48,000 | 4,800 | 11,600 | one session |
 | 3 | 144,000 | 14,400 | 12,400 | fan-out, at the edge |
 | 5 | 480,000 | 48,000 | 13,600 | fan-out |
 | 10 | 2,160,000 | 216,000 | 17,600 | fan-out |
 
-The left grows as the square of N and the right in a straight line, so fan-out wins from some N on. Where that N falls
-is `t·g`: a piece that takes twenty calls instead of four, or reads three times more, moves it down a piece.
+The left grows as the square of N and the right in a straight line, so fan-out wins from some N on; where is `t·g`: a
+piece that takes twenty calls instead of four, or reads three times more, makes it cheaper from two pieces on, cache or no cache.
 
 ## The rule
 
