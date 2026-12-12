@@ -4,7 +4,7 @@
 // launcher-stop.test.ts; a real start, a hard stop and a restart are in restart.test.ts, with the real server.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, symlinkSync, writeSync } from "node:fs";
-import { relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 import { iso } from "../../src/core/index.ts";
 import { rig } from "./helpers/rig.ts";
@@ -76,11 +76,12 @@ test("19b. the root an answer names is matched as the disk names it: one that is
   const r = company(t);
   const l = fakeLauncher(r);
   const taken = { ok: false, command: "start", error: `port ${PORT} is taken by another program: change server.port in company/config/company.json` };
-  // From the folder the command runs in, this relative path is the company's folder exactly. A root is absolute: whatever a relative path would
-  // name from here, an answer that gives one is not the answer of a server of Foreman, and nothing of it is believed.
-  const relativeRoot = relative(process.cwd(), r.world.root);
-  assert.equal(resolve(relativeRoot), resolve(r.world.root), "the test's own check: from here, the path is this company's folder");
-  for (const said of [relativeRoot, ".", "..", "company"]) {
+  // The company's own name is a relative path, and from the folder that holds the company it is the company's folder exactly. A root is absolute:
+  // whatever a relative path would name from anywhere, an answer that gives one is not the answer of a server of Foreman, and nothing of it is believed.
+  const name = relative(dirname(r.world.root), r.world.root);
+  assert.equal(isAbsolute(name), false, "relative by its making, wherever the test's folders lie: a path relative to the working folder is absolute when the two are on other drives");
+  assert.equal(resolve(dirname(r.world.root), name), resolve(r.world.root), "the test's own check: from the folder that holds the company, the name is its folder");
+  for (const said of [name, ".", "..", "company"]) {
     l.answer(() => health(said, PID));
     assert.deepEqual([await l.start(), l.opened, l.spawned.length], [taken, [], 0], JSON.stringify(said));
   }

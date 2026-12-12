@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { rmSync, symlinkSync } from "node:fs";
-import { relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { iso } from "../../src/core/index.ts";
 import { serverFinding } from "../../src/health/index.ts";
 import { rig } from "./helpers/rig.ts";
@@ -73,10 +73,12 @@ test("a folder spelled in another case is this company on a system that ignores 
 
 test("a root that is not absolute is another program's answer, whoever's folder it would name from here; a link to the company's folder is this company's (§6.20, §6.21)", (t) => {
   const ctx = rig(t).world.ctx;
-  // From the folder the command runs in, this relative path is the company's folder exactly.
-  const relativeRoot = relative(process.cwd(), ctx.root);
-  assert.equal(resolve(relativeRoot), resolve(ctx.root), "the test's own check");
-  for (const said of [relativeRoot, ".", "..", "company"]) {
+  // The company's own name is a relative path, and from the folder that holds the company it is the company's folder exactly. It is made so, and not
+  // taken from where the test's folders lie: a path relative to the working folder is absolute when the two are on other drives.
+  const name = relative(dirname(ctx.root), ctx.root);
+  assert.equal(isAbsolute(name), false);
+  assert.equal(resolve(dirname(ctx.root), name), resolve(ctx.root), "the test's own check");
+  for (const said of [name, ".", "..", "company"]) {
     assert.deepEqual(serverFinding(ctx, 8787, answerOf(said)), taken(8787, "another program"), JSON.stringify(said));
   }
 
