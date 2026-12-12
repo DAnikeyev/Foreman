@@ -1,4 +1,4 @@
-// Processes of the machine for the tests of the composition root (§6.21; test 14 of §7.13): the command
+// Processes of the machine for the tests of the composition root (§6.21; §7.13): the command
 // line's `serve`, and a program of a test that answers like a server. Each is started on Node itself, with
 // no window and no shell, and what it printed is kept. It belongs to the rig of the test, which stops it
 // by its handle before the folder goes, whatever became of the test: Windows removes no folder a process

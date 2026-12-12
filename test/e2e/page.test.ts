@@ -1,4 +1,4 @@
-// The page of a copy of the example (docs/ARCHITECTURE.md, section 7.14, test 7): the page itself
+// The page of a copy of the example (docs/ARCHITECTURE.md, section 7.14): the page itself
 // with the token its script reads, the state document with the cards of the kernel's modules and of
 // the example, a report served as media, and the drawer of a job. On the clock of the test, in the
 // process of the test, on a port the system gives.

@@ -1,4 +1,4 @@
-// One pass of the pipeline of the example, from end to end (docs/ARCHITECTURE.md, section 7.14, tests 2, 5 and 10).
+// One pass of the pipeline of the example, from end to end (docs/ARCHITECTURE.md, section 7.14).
 //
 // Test 2 and test 10 are the pass with the bridge, and everything in them is a process of the machine: the command line, started on its entry file, and a session of the fake worker. So the copy has the clock of the machine there, and the waits are real. No model is called.
 //

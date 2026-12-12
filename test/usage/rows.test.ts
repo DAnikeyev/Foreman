@@ -1,4 +1,4 @@
-// The rows of the usage (§7.9, tests 1 to 7): one an attempt, with what its job was, newest first,
+// The rows of the usage (§7.9): one an attempt, with what its job was, newest first,
 // and what a filter keeps. Every attempt here is made by the real queue, so a row is what the queue
 // really wrote: a test says what the queue did, and the usage says it back.
 import assert from "node:assert/strict";

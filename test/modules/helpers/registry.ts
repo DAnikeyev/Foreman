@@ -1,4 +1,4 @@
-// What the tests of the registry stand on (§7.12, tests 5 to 11): targets that keep what they are
+// What the tests of the registry stand on (§7.12): targets that keep what they are
 // given, one item of each kind a module registers, a module with every list, and what a registry
 // keeps, to compare before and after a refusal.
 

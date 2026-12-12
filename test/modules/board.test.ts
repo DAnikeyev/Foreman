@@ -1,4 +1,4 @@
-// The board (§7.12, test 18): four columns and two forms; on each job the acts the ledger takes,
+// The board (§7.12): four columns and two forms; on each job the acts the ledger takes,
 // each asking the page for a path of §6.16; Take leases as the worker `page`; Park is on a task and
 // on no tick. An act is offered exactly where the queue takes it (§6.2.9, §6.2.10): the lists here
 // are those of the queue's own refusals. At the end two rules of every kernel card, read here

@@ -1,4 +1,4 @@
-// The `html` tag and what a card builds its HTML with (§7.12, tests 1 to 4): every interpolation is
+// The `html` tag and what a card builds its HTML with (§7.12): every interpolation is
 // text, markup is put as it is only when the card's own code said so, and a URL that is not one of
 // this page never reaches an attribute.
 

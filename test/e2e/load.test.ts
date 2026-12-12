@@ -1,4 +1,4 @@
-// The example loads (docs/ARCHITECTURE.md, section 7.14, test 1), and it is what its README says it
+// The example loads (docs/ARCHITECTURE.md, section 7.14), and it is what its README says it
 // is. A copy of it opens as a company, serves its page, and the doctor finds nothing wrong: both
 // roles have a validator of their own, every config file reads clean, and no port of the machine is
 // asked. And what the repository holds under examples/ is the layout of section 6.22 and nothing

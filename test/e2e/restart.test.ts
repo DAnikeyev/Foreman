@@ -1,4 +1,4 @@
-// A restart in the middle of the pass (docs/ARCHITECTURE.md, section 7.14, test 11; R10 of section 6.3.5): a stage is idempotent and a run resumes after a restart.
+// A restart in the middle of the pass (docs/ARCHITECTURE.md, section 7.14; R10 of section 6.3.5): a stage is idempotent and a run resumes after a restart.
 //
 // The first test is the restart as an operator meets it, with real processes: the server is started by the launcher, stopped hard (killed by its pid, as a crash leaves it), and started again. The clock is the machine's own there, and the waits are real.
 //

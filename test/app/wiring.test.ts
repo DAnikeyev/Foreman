@@ -1,4 +1,4 @@
-// The wiring of the command line, through the real `deps` (§7.13, tests 29, 30 and 31): what `extensions`
+// The wiring of the command line, through the real `deps` (§7.13): what `extensions`
 // reads of a company and that it leaves nothing open; that the four others act on the root they are given
 // and on no other; and, at the end, the commands themselves with the real wiring, as an operator runs them.
 import assert from "node:assert/strict";

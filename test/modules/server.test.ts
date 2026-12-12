@@ -1,4 +1,4 @@
-// The page on the real server (§7.12, test 23): an ephemeral port, a temporary company, the real
+// The page on the real server (§7.12): an ephemeral port, a temporary company, the real
 // code of every area. The state holds the kernel's cards and the drawers answer; every POST a card
 // asks for is refused without the token and the ledger is as it was; a restart shows the same page;
 // and a company module, loaded at the wiring through the registry, is on the page with all it registered.

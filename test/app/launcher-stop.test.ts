@@ -1,4 +1,4 @@
-// `stop` of the launcher and its probe, with everything they talk to faked (§6.21; tests 22 to 26 of §7.13):
+// `stop` of the launcher and its probe, with everything they talk to faked (§6.21; §7.13):
 // what `stop` asks and with what token, the runs it names, what it kills when the graceful way does not
 // take, and what it never touches; and the port the probe asks. `start` is in launcher.test.ts; a real
 // start, a hard stop and a restart are in restart.test.ts, with the real server; and the kills against

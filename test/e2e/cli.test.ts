@@ -1,4 +1,4 @@
-// Through the command line as a process of the machine (docs/ARCHITECTURE.md, section 7.14, test 6):
+// Through the command line as a process of the machine (docs/ARCHITECTURE.md, section 7.14):
 // Node itself on `src/cli/main.ts`, one command a process, one line of JSON a command. A worker takes
 // a job, the fake worker of the example writes what the prompt names, and code looks at it before the
 // job is accepted. No app is opened in the process of the test and no server runs: the command line

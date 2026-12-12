@@ -1,4 +1,4 @@
-// What the architecture document says of the shape of the kernel (§7.13, tests 34 and 39): the areas and
+// What the architecture document says of the shape of the kernel (§7.13): the areas and
 // their steps (the tables of §3 and of §4), and every path the Files tables of §7 name. The document is the
 // contract, and the tests hold the repository to it as it is written, not to a copy of its tables kept
 // beside them.

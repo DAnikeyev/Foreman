@@ -1,4 +1,4 @@
-// The drawers (§7.12, tests 19 and 22): each kernel drawer card loads its item and renders, and an
+// The drawers (§7.12): each kernel drawer card loads its item and renders, and an
 // id nobody knows gives undefined; the drawer of a job shows the whole prompt, to copy, and takes
 // no lease to read it or to copy it; the drawer of a run shows the whole tail of a stage's log,
 // where its card shows the last lines; and the drawer of a job names the to-dos its report opened.

@@ -1,4 +1,4 @@
-// A real start, a hard stop and a restart (§6.21; test 27 of §7.13; R10 of §6.3.5), with the real `spawn`
+// A real start, a hard stop and a restart (§6.21; §7.13; R10 of §6.3.5), with the real `spawn`
 // and the real server on any free port: a server of the command line is started by the launcher, as an
 // operator starts it; a run is at a step that waits; the server is killed by its pid; the next start takes
 // the run up where it stood, and the step, run again, ends once the file it waits for is there.

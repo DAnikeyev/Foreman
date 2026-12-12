@@ -1,4 +1,4 @@
-// The schedule of a role in a copy of the example (docs/ARCHITECTURE.md, section 7.14, test 8). A
+// The schedule of a role in a copy of the example (docs/ARCHITECTURE.md, section 7.14). A
 // schedule is a timer of the kernel whose action queues a task of the role: at its moment one task of
 // the default is queued, and never a second while one waits or is with a worker. The clock is the
 // test's: it is set to the moment, and the timers are checked as a server checks them every so often

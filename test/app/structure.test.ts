@@ -1,4 +1,4 @@
-// The structure of the kernel (§7.13, tests 32 to 40), each rule a test: who may import whom, and only
+// The structure of the kernel (§7.13), each rule a test: who may import whom, and only
 // through what; how long a file may be; what the public API holds; what is nowhere under `src`; and whether
 // the repository is as the document says. The files are read with the reader of source.ts, whose own test
 // is source.test.ts, and the document is read as it is written (helpers/architecture.ts).

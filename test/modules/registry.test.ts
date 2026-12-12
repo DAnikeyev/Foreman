@@ -1,4 +1,4 @@
-// The module registry (§6.15, tests 5 to 10): each list of a module goes to the one registry that
+// The module registry (§6.15): each list of a module goes to the one registry that
 // runs it, an id is one registration's alone, what collides with the kernel's is refused, and a
 // module that is refused changes nothing. What a module hands to other registries is in given.test.ts.
 

@@ -1,5 +1,5 @@
 // What the module of the example does with a report once code has accepted it (docs/ARCHITECTURE.md,
-// section 7.14, tests 4 and 9): the lines under `## Follow-ups` become tasks, and a line that begins
+// section 7.14): the lines under `## Follow-ups` become tasks, and a line that begins
 // `Needs the operator:` becomes a to-do. Both are written inside the transaction that accepts the
 // report, on the clock of the test, in the process of the test. No model is called.
 import assert from "node:assert/strict";

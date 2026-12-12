@@ -1,4 +1,4 @@
-// The composition root (§7.13, tests 1 to 6 and 12): every part is there once the company is open; the
+// The composition root (§7.13): every part is there once the company is open; the
 // modules of the company are loaded from their files and register into the registries; what they
 // registered runs where it should; and an app that is refused, or closed, leaves nothing behind.
 import assert from "node:assert/strict";

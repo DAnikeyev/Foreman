@@ -1,5 +1,5 @@
 // The reader of a source file (test/app/helpers/source.ts), on small samples: the structure tests read
-// the kernel with it (§7.13, tests 32 to 38), so what it says of a file must be seen to be what is there.
+// the kernel with it (§7.13), so what it says of a file must be seen to be what is there.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { filesUnder, linesOf, readSource, resolveImport, sourcesUnder } from "./helpers/source.ts";

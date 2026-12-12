@@ -1,4 +1,4 @@
-// The kernel's cards (§7.12, tests 12 to 17): nine modules in the order of the page; each card
+// The kernel's cards (§7.12): nine modules in the order of the page; each card
 // renders on an empty company and on a full one; every text a person or a model wrote comes out
 // escaped; every link is one of this page; and nothing is there that the page's policy refuses.
 

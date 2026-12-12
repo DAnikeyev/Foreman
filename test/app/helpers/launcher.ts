@@ -1,4 +1,4 @@
-// What the launcher talks to, as fakes (§6.21; tests 17 to 26 and 28 of §7.13): the server on a port, which
+// What the launcher talks to, as fakes (§6.21; §7.13): the server on a port, which
 // a script answers or leaves silent; node's `spawn`, which sees with what options the server is started; the
 // opener of the page; and the sleep, which moves the clock of the test and waits for nothing. Nothing here
 // asks the machine: the port is one the fakes answer on, and no connection is made.
