@@ -19,7 +19,7 @@ import { createReportHandlers, createRoles, reportProtocol, roleTimers } from ".
 import type { ReportHandlerRegistry, Roles } from "../roles/index.ts";
 import { createTimers } from "../timers/index.ts";
 import type { Timers } from "../timers/index.ts";
-import { createBridgeTransport, createHeadlessTransport, createTransportRegistry, createWorkerSteps, loadTransports, transportSettings, WORKER_SETTINGS } from "../transports/index.ts";
+import { createBridgeTransport, createHeadlessTransport, createTransportRegistry, createWorkerSteps, loadTransports, transportSettings, WORKER_SETTINGS, writesAreChecked } from "../transports/index.ts";
 import type { TransportRegistry, WorkerSteps } from "../transports/index.ts";
 import { registerCompanyModules } from "./loader.ts";
 import type { App, AppOptions } from "./types.ts";
@@ -69,8 +69,9 @@ export async function openApp(root: string, options?: AppOptions): Promise<App> 
 
     // 3. The queue, with the validators and the report protocol as its accept step. The protocol needs the queue
     //    and the queue needs the protocol: the step is bound once the queue is there, before any report can come.
+    //    The write-set check is a setting of the worker's section (§6.23), read from the ledger at each use.
     const acceptSteps: AcceptStep[] = [];
-    const queue: Queue = createQueue(ctx, { validators, acceptSteps });
+    const queue: Queue = createQueue(ctx, { validators, acceptSteps, checkWrites: () => writesAreChecked(ctx.ledger) });
     acceptSteps.push(reportProtocol(reportHandlers, queue));
 
     // 4. The timers, the roles, the engine and the worker steps. The queue reads its limits from the settings at each use (D49).

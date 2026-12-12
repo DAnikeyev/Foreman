@@ -59,6 +59,7 @@ export interface CompanyPaths {
   readonly log: string;
   readonly server: string;
   readonly prompts: string;
+  readonly watch: string;
   readonly instructions: string;
   readonly automation: string;
 }

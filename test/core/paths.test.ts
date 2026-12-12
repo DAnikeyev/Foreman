@@ -224,6 +224,7 @@ test("28. companyPaths gives the paths of §6.5.1 and §6.21 from the defaults, 
     log: join(state, "foreman.log"),
     server: join(state, "server.json"),
     prompts: join(state, "prompts"),
+    watch: join(state, "watch"),
     instructions,
     automation,
   });

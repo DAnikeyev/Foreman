@@ -15,7 +15,7 @@ const DESK: SettingsSection = { id: "desk", title: "Desk", fields: [{ key: "dept
 const DEFAULTS: Settings = {
   transport: { id: "bridge" },
   queue: { attempts: 3, leaseMinutes: 30, backoffMinutes: [1, 5, 15, 60], batchMax: 4 },
-  worker: { maxJobs: 5, maxMinutes: 120, idleMinutes: 30 },
+  worker: { maxJobs: 5, maxMinutes: 120, idleMinutes: 30, checkWrites: true },
 };
 
 test("15. settings lists the kernel's three sections in the order of §6.23 and then those of a fake extensions; settings set changes one, and is refused with nothing written", async (t) => {

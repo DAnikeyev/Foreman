@@ -8,7 +8,7 @@ A company is a folder: a `company.json`, a `roles.json` with a charter per role,
 
 Version 0, pre-release. It works: the queue with leases, backoff and validators; roles with charters and schedules; bounded prompts; the report protocol; timers (interval, daily, weekly, one-shot) with a never-fires-twice rule; run pipelines whose stages are `job`, `step` or an `operator` gate; a bridge for workers that come to the queue and headless transports that Foreman starts; health findings and `foreman doctor`; the local web console; a module registry; the command line; an example company that runs with no model and no network.
 
-Not in version 0: fan-out shards, direct model API and idle-time transports, write-set checks, approval tiers, secrets, keeper, slots, journal, mailbox, planning bridge. The package is not on npm yet: install it from a clone (below).
+Not in version 0: fan-out shards, direct model API and idle-time transports, approval tiers, secrets, keeper, slots, journal, mailbox, planning bridge. The package is not on npm yet: install it from a clone (below).
 
 ## Quick start
 
@@ -52,7 +52,7 @@ From a fresh clone of this repository: build the command line, then run a copy o
    ```
 
    ```json
-   {"ok":true,"settings":{"transport":{"id":"fake-cli"},"queue":{"attempts":3,"leaseMinutes":30,"backoffMinutes":[1,5,15,60],"batchMax":4},"worker":{"maxJobs":5,"maxMinutes":120,"idleMinutes":30}}}
+   {"ok":true,"settings":{"transport":{"id":"fake-cli"},"queue":{"attempts":3,"leaseMinutes":30,"backoffMinutes":[1,5,15,60],"batchMax":4},"worker":{"maxJobs":5,"maxMinutes":120,"idleMinutes":30,"checkWrites":true}}}
    ```
 
 5. Start the console in a process of its own and open the page (add `--quiet` to skip the browser):

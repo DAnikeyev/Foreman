@@ -4,7 +4,7 @@ export type * from "./types.ts";
 
 export { DEFAULT_TRANSPORT_LOOK_MS, DEFAULT_LEASE_MARGIN_MS } from "./headless.ts";
 export { DEFAULT_AUTOMATION_PROMPT } from "./automation.ts";
-export { transportSettings, WORKER_SETTINGS, createTransportRegistry, createBridgeTransport } from "./registry.ts";
+export { transportSettings, WORKER_SETTINGS, writesAreChecked, createTransportRegistry, createBridgeTransport } from "./registry.ts";
 export { loadTransports } from "./config.ts";
 export { createHeadlessTransport } from "./headless.ts";
 export { createWorkerSteps } from "./worker.ts";

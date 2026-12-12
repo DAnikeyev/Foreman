@@ -15,6 +15,7 @@ import { createSignals, existing, insertJob, jobById, lastKind, momentOf, readyJ
 import type { Core, ReadyRow } from "./rows.ts";
 import { endLeases, expireNow, jobEvent, leaseRow } from "./transitions.ts";
 import type { EnqueueInput, Job, JobFilter, JobKind, JobStatus, JobView, LeaseOptions, Queue, QueueLimits, QueueOptions } from "./types.ts";
+import { foldersOf, keepWatch, look, skippedOf } from "./watch.ts";
 
 /** A job is listed at the most this many times when no limit is given. */
 const LISTED = 200;
@@ -106,9 +107,31 @@ export function createQueue(ctx: Ctx, options?: QueueOptions): Queue {
     };
   };
 
-  const core: Core = { ctx, limits, commit: signals.commit, wrote: signals.wrote };
+  const core: Core = { ctx, limits, commit: signals.commit, wrote: signals.wrote, after: signals.after };
   const operator = createOperator(core);
-  const acceptance = createAcceptance(core, { validators: options?.validators, steps: options?.acceptSteps, openTodo: operator.openTodo });
+  const acceptance = createAcceptance(core, { validators: options?.validators, steps: options?.acceptSteps, openTodo: operator.openTodo, checkWrites: options?.checkWrites });
+
+  /** Whether the write-set check is on (§6.2.8): what the caller reads, else on. */
+  const watched = (): boolean => options?.checkWrites?.() !== false;
+
+  /**
+   * After a lease has committed (§6.2.8) — and after any transaction of a caller's that holds the lease,
+   * as the worker loop's does — what stands around the files of each job taken, for the check at its
+   * report. The disk is never looked at while a transaction is open, so the look holds no ledger. The
+   * lease is read again when the look is made: one undone with the transaction of the caller keeps
+   * nothing.
+   */
+  const watch = (on: boolean, jobs: readonly Job[]): void => {
+    if (!on) return;
+    core.after(() => {
+      for (const taken of jobs) {
+        const held = jobById(ledger, taken.id);
+        if (held === undefined || held.status !== "leased" || held.attempts !== taken.attempts) continue;
+        const files = look(ctx.root, foldersOf(held.writes), skippedOf(ctx));
+        if (files !== null) keepWatch(ctx.paths.watch, held, files);
+      }
+    });
+  };
 
   function enqueue(input: EnqueueInput): Job {
     // Checked before anything is written (§6.2.13), each with the message that says what to give.
@@ -256,18 +279,22 @@ export function createQueue(ctx: Ctx, options?: QueueOptions): Queue {
     if (!Number.isInteger(count) || count < 1 || count > most) {
       throw new Refusal(400, `one call leases 1 to ${most} jobs (queue.batchMax): this one asked for ${count}`);
     }
-    return core.commit(() => {
+    // Whether the write-set check is on is read before anything is leased, inside the transaction: a stored value that is wrong leases nothing, as a wrong limit leases nothing.
+    const { leased, on } = core.commit(() => {
+      const on = watched();
       const moment = momentOf(ctx);
       // 1. What ran out is ended first.
       endLeases(core, moment);
-      const taken: Job[] = [];
-      while (taken.length < count) {
+      const leased: Job[] = [];
+      while (leased.length < count) {
         const chosen = firstReady(options, moment.at);
         if (chosen === undefined) break;
-        taken.push(leaseRow(core, chosen, worker, moment));
+        leased.push(leaseRow(core, chosen, worker, moment));
       }
-      return taken;
+      return { leased, on };
     });
+    watch(on, leased);
+    return leased;
   }
 
   function leaseNext(options: LeaseOptions): Job | null {
@@ -278,13 +305,16 @@ export function createQueue(ctx: Ctx, options?: QueueOptions): Queue {
     const name = workerName(worker);
     // A change of its own: what it ended stays ended when this call is refused after it, as its message says.
     expireNow(core);
-    return core.commit(() => {
+    const { leased, on } = core.commit(() => {
+      const on = watched();
       const moment = momentOf(ctx);
       const job = existing(ledger, id);
       const why = notReady(job, moment.at);
       if (why !== null) throw new Refusal(409, `${id} cannot be leased now: ${why}`);
-      return leaseRow(core, job, name, moment);
+      return { leased: leaseRow(core, job, name, moment), on };
     });
+    watch(on, [leased]);
+    return leased;
   }
 
   function oldestReady(): Job | undefined {

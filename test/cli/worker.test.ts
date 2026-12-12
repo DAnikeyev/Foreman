@@ -166,6 +166,30 @@ test("6c. a report that asks for the operator opens a to-do from the command lin
   );
 });
 
+test("6d. a file changed beside a job's report while the job is held, which the job does not name: tick done is the error line and names it, the job keeps its attempt, and with worker.checkWrites off the report goes through (§6.2.8)", async (t) => {
+  const r = rig(t);
+  const task = r.task();
+  await r.run("tick", "next", "--as", "ann");
+  r.write(task.writes[0], REPORT);
+  r.write("company/reports/writer/notes.md", "A note the prompt did not ask for.\n");
+  const refused = await r.run("tick", "done", task.id, "--ok", task.writes[0]);
+  assert.equal(refused.code, 1);
+  assert.deepEqual(refused.line, {
+    ok: false,
+    command: "tick done",
+    error: `${task.id} is not accepted: changed while the job was held, outside the files it names: company/reports/writer/notes.md. Take it away, then report again`,
+  });
+  assert.deepEqual([r.queue.get(task.id)?.status, r.queue.get(task.id)?.attempts], ["leased", 1], "the job keeps its attempt");
+
+  // The setting is on the page and on the command line alike (§6.23): off, the same report is accepted.
+  assert.equal((await r.run("settings")).code, 0);
+  const off = await r.run("settings", "set", "worker", '{"checkWrites":false}');
+  assert.equal(off.code, 0);
+  assert.equal((off.line.settings as { worker: { checkWrites: boolean } }).worker.checkWrites, false);
+  const done = await r.run("tick", "done", task.id, "--ok", task.writes[0]);
+  assert.deepEqual([done.code, jobOf(done.line).status], [0, "done"]);
+});
+
 test("7. tick done --fail puts the job back with a backoff; the third failed attempt fails the job (§6.2.6)", async (t) => {
   const r = rig(t);
   const task = r.task();

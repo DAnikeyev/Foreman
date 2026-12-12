@@ -232,3 +232,21 @@ test("12. close() twice does no harm; and what runs on the app is stopped before
   // The context of the world is another's, and stays open until the world closes.
   assert.equal(r.world.ctx.ledger.isOpen, true);
 });
+
+test("the queue of an app holds a report to the write-set check, as worker.checkWrites stands in the ledger: a file changed beside the job's own is refused by name, and is not once the setting is off (§6.2.8, §7.13)", async (t) => {
+  const r = rig(t);
+  const app = await r.open();
+  const task = createTask(app.ctx, app.queue, { role: "writer", origin: "operator" });
+  app.queue.leaseNext({ worker: "ann" });
+  r.write(task.writes[0] ?? "", "# Report\n\nDone.\n");
+  r.write("company/reports/writer/notes.md", "A note the prompt did not ask for.\n");
+  await rejection(
+    () => app.queue.complete(task.id, task.writes[0] ?? ""),
+    "refused",
+    `${task.id} is not accepted: changed while the job was held, outside the files it names: company/reports/writer/notes.md. Take it away, then report again`,
+  );
+  assert.equal(app.queue.get(task.id)?.status, "leased", "the job keeps its attempt");
+  // The page changes the setting through the same sections the app gives (§6.15).
+  changeSettings(app.ctx, app.settingsSections(), "worker", { checkWrites: false });
+  assert.equal((await app.queue.complete(task.id, task.writes[0] ?? "")).status, "done");
+});

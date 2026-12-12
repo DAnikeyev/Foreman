@@ -15,7 +15,7 @@ import { createReportHandlers, createRoles, reportProtocol, roleTimers } from ".
 import type { Roles } from "../roles/index.ts";
 import { createTimers } from "../timers/index.ts";
 import type { Timers } from "../timers/index.ts";
-import { createWorkerSteps } from "../transports/index.ts";
+import { createWorkerSteps, writesAreChecked } from "../transports/index.ts";
 import type { WorkerSteps } from "../transports/index.ts";
 import { noMore, read, ROOT, ROOT_USAGE } from "./args.ts";
 import type { Arguments } from "./args.ts";
@@ -87,7 +87,7 @@ function scopeOf(ctx: Ctx, root: string, deps: CliDeps | null, added: Extensions
     // They are there for the command that accepts a report, and for no other.
     const handlers = createReportHandlers();
     for (const handler of added?.reportHandlers() ?? []) handlers.register(handler);
-    const made = createQueue(ctx, { validators: added?.validators(), acceptSteps });
+    const made = createQueue(ctx, { validators: added?.validators(), acceptSteps, checkWrites: () => writesAreChecked(ctx.ledger) });
     acceptSteps.push(reportProtocol(handlers, made));
     return made;
   });
