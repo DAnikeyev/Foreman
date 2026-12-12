@@ -94,6 +94,22 @@ function listOfPaths(where: string, value: unknown): string[] {
   return value.map((one: unknown, index: number) => path(`${where}[${index}]`, one));
 }
 
+/**
+ * `commands.wake` (§6.12): a command line as `transports.json` writes one (§6.5.6), the program first
+ * and its arguments after. Its shape is read here; that its program is no script of a shell and that
+ * every word between braces is a placeholder are said where every command line is checked, by the
+ * transports, when the wake is made. Throws ConfigError.
+ */
+function wakeCommand(where: string, value: unknown): string[] {
+  if (!Array.isArray(value)) return refuse(where, "must be an array of strings, the program first and its arguments after", value);
+  if (value.length === 0) return refuse(where, "must hold at least the program, and its arguments after", value);
+  return value.map((one: unknown, index: number): string => {
+    const at = `${where}[${index}]`;
+    if (typeof one !== "string" || one.trim() === "") return refuse(at, "must be a non-empty text", one);
+    return one;
+  });
+}
+
 /** Reads company.json over the defaults of §6.5.3. Throws ConfigError. */
 export function loadCompany(root: string): CompanyConfig {
   const raw = readJsonFile(join(root, FILE), FILE);
@@ -116,7 +132,7 @@ export function loadCompany(root: string): CompanyConfig {
     );
   }
 
-  const rawCommands = part(at("commands"), or(raw.commands, {}), COMMANDS.map((one) => one.name));
+  const rawCommands = part(at("commands"), or(raw.commands, {}), [...COMMANDS.map((one) => one.name), "wake"]);
   const commands: CompanyConfig["commands"] = { worker: "", next: "", done: "", fail: "", delegate: "" };
   for (const { name, needs } of COMMANDS) {
     const where = at(`commands.${name}`);
@@ -126,6 +142,8 @@ export function loadCompany(root: string): CompanyConfig {
     if (absent !== undefined) throw new ConfigError(`${where}: the template needs {${absent[0]}}, ${absent[1]}: put it in (got ${shown(template)})`);
     commands[name] = template;
   }
+  // The one command of the file that Foreman starts itself (§6.12). Left out, no worker is woken.
+  if (rawCommands.wake !== undefined) commands.wake = wakeCommand(at("commands.wake"), rawCommands.wake);
 
   const rawServer = part(at("server"), or(raw.server, {}), ["port"]);
   const rawPaths = part(at("paths"), or(raw.paths, {}), PATHS);

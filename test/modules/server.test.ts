@@ -134,10 +134,10 @@ test("every POST a kernel card asks for is refused without the token, and the le
   ].map(([kind, id]) => r.drawer(kind as string, id as string)?.html ?? "");
   const markups = [...Object.values(rendered), ...drawers];
   const asked = new Set(markups.flatMap((markup) => asks(markup).post));
-  // Every row of §6.16 that changes something is asked for by a card, except the one a worker's session uses to take its next job.
+  // Every row of §6.16 that changes something is asked for by a card, except the one a worker's session uses to take its next job, and the wake, which a card asks for only on a company that gives the command (§6.12) — this one gives none.
   const covered = new Set([...asked].flatMap((path) => ROUTES.filter((row) => row.method === "POST" && names(path, row.path)).map((row) => row.path)));
   const changing = ROUTES.filter((row) => row.method === "POST" && row.token).map((row) => row.path);
-  assert.deepEqual(changing.filter((path) => !covered.has(path)), ["/api/jobs/next"]);
+  assert.deepEqual(changing.filter((path) => !covered.has(path)), ["/api/jobs/next", "/api/jobs/{id}/wake"]);
   // Each act of each job, each timer and each section has a path of its own: what is collected here is every ask of the page.
   assert.ok(asked.size >= 40, `the cards ask for many a POST, each with its own id (${asked.size})`);
 

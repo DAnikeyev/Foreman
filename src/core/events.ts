@@ -16,6 +16,7 @@ export const EVENT_KINDS: readonly string[] = [
   "job.cancelled",
   "job.parked",
   "job.retried",
+  "job.woken",
   "run.queued",
   "run.started",
   "run.continued",

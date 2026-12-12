@@ -109,6 +109,21 @@ export const QUEUE: Row[] = [
   },
   {
     method: "POST",
+    path: "/api/jobs/{id}/wake",
+    body: "{}",
+    response: "{ pid }: the process the wake command started (§6.12)",
+    token: true,
+    handle: async ({ deps, body, params }) => {
+      only(body, [], at("/api/jobs/{id}/wake"));
+      // Without a wake command in company.json there is nothing to run, and the page shows no control (§6.12).
+      if (deps.wakeWorker === null) {
+        throw new Refusal(409, "the company gives no wake command: put commands.wake in company/config/company.json, a command line as transports.json writes one");
+      }
+      return deps.wakeWorker(params.id);
+    },
+  },
+  {
+    method: "POST",
     path: "/api/tasks",
     body: "{ role: string, task?: string, title?: string, parent?: string, as?: string }",
     response: "{ job }",

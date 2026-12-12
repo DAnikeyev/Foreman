@@ -4,7 +4,7 @@ import type { Module, ModuleRegistry } from "../modules/index.ts";
 import type { Queue, ValidatorRegistry } from "../jobs/index.ts";
 import type { Roles } from "../roles/index.ts";
 import type { Timers } from "../timers/index.ts";
-import type { TransportRegistry } from "../transports/index.ts";
+import type { TransportRegistry, WakeWorker } from "../transports/index.ts";
 
 export interface AppOptions {
   clock?: Clock;
@@ -37,6 +37,8 @@ export interface App {
   engine: Engine;
   /** Every transport: `bridge`, then one for each entry of `transports.json`. */
   transports: TransportRegistry;
+  /** Runs the wake command of the company for a job (§6.12); null when the company gives none. */
+  wakeWorker: WakeWorker | null;
   modules: ModuleRegistry;
   /** The kernel's sections and the modules'. */
   settingsSections(): SettingsSection[];

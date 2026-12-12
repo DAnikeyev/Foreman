@@ -830,6 +830,7 @@ An unknown id: `no timer {id}: the timers are {list or "none"}` (404).
 | `commands.done` | string | `{cli} tick done {job} --ok {file}` | Has `{job}` and `{file}` |
 | `commands.fail` | string | `{cli} tick done {job} --fail "{reason}"` | Has `{job}` |
 | `commands.delegate` | string | `{cli} task add {role} "{task}" --parent {job} --as {worker}` | Has `{role}`, `{task}`, `{job}` and `{worker}` |
+| `commands.wake` | array of strings | none | A command line as `transports.json` writes one (§6.5.6), the program first. Between braces it has `{node}`, `{root}`, `{job}` and `{role}` alone. **Wake a worker** on the page runs it (§6.12); without it no worker is woken from the page |
 | `server.port` | whole number | `8787` | 0 to 65535; 0 takes any free port |
 | `paths.state` | relative path | `company/state` | Where the ledger and the server's files go |
 | `paths.instructions` | relative path | `company/config/instructions.md` | The standing instructions |
@@ -841,7 +842,7 @@ An unknown id: `no timer {id}: the timers are {list or "none"}` (404).
 | `modules` | array of relative paths | `[]` | Company modules, in the order they are loaded |
 | `routine.pipeline` | string or null | null | The pipeline the routine starts; null is the first of `pipeline.json` |
 
-**The command strings.** No command string is written in kernel code. A prompt gets each one from this file, filled by `fillCommand`: `{cli}` is `cli`, `{worker}` the worker's name or `<your worker name>`, `{reason}` the reason or `the reason, in one line`, and `{job}`, `{file}`, `{role}` and `{task}` what they name. A template with another `{word}` is refused: `company/config/company.json: commands.done: {word} is not a placeholder: the placeholders are {list}`.
+**The command strings.** No command string is written in kernel code. A prompt gets each one from this file, filled by `fillCommand`: `{cli}` is `cli`, `{worker}` the worker's name or `<your worker name>`, `{reason}` the reason or `the reason, in one line`, and `{job}`, `{file}`, `{role}` and `{task}` what they name. A template with another `{word}` is refused: `company/config/company.json: commands.done: {word} is not a placeholder: the placeholders are {list}`. `commands.wake` is not one of these templates: it is the one command of the file that Foreman starts itself, a list and not a text, and it is read by the rules of every command line (§6.12).
 
 Example:
 
@@ -1205,6 +1206,8 @@ What a halt still does not reach: a helper that leaves the group made for its pa
 
 Because every worker program leads a session of its own, a terminal's hang-up reaches the server alone: `SIGHUP` stops the server as `SIGINT` and `SIGTERM` do (§6.21), and its workers with it.
 
+**Waking a worker.** `commands.wake` of `company.json` (§6.5.3) is the one command of that file that Foreman starts itself. `wakeWorkerOf(ctx)` reads it when the app is made, by the rules of every command line (`readWakeCommand`), and gives `null` for a company that has none. **Wake a worker**, on the drawer of a job that is `queued`, and `POST /api/jobs/{id}/wake` (§6.16) run it once for that job, its placeholders filled — `{node}`, `{root}`, `{job}` and `{role}` — started as a headless transport starts its child, in the root, with no window and no shell. Then it is let go, as the launcher lets the server go (§7.13): detached, with nothing piped, waited for by nobody and stopped by nobody, because what it starts is a worker's session and must outlive the console that asked for it. It leases nothing: the worker it wakes comes to the queue as any worker does. One line, `job.woken`, is written to the log with `{ job, role, pid }`: `{id} woken: {the command as it ran}`, cut to 300 characters. A command that ends with a code other than 0 writes one line more, `job.woken` again: `{id}: the wake command ended with code {code}`; so does a start the system failed to make after the answer was given: `{id}: the wake command could not be started: {what the system said}`. The answer of a wake is `{ pid }`. A program that cannot be started is said by the wake itself (`wake.failed`), for the system says it a moment after the call and the answer waits that long and no longer. A job that is not there (404), a to-do and a job that is not `queued` (409) are refused before anything is started; a company without the command refuses too (409), and its page shows no control: `company.wake` of the state (§6.19) says whether the command is there.
+
 ### 6.13 The worker loop and its stop conditions
 
 The worker loop is the logic behind `worker` (§7.7, `createWorkerSteps`). It hands a session one job at a time and tells it when to stop.
@@ -1433,6 +1436,7 @@ Every answer is JSON, `{ "ok": true, … }`, with status 200 for every success, 
 | POST | `/api/jobs/{id}/cancel` | `{}` | `{ job }` |
 | POST | `/api/jobs/{id}/park` | `{}` | `{ job }` |
 | POST | `/api/jobs/{id}/retry` | `{}` | `{ job }` |
+| POST | `/api/jobs/{id}/wake` | `{}` | `{ pid }`: the process the wake command started (§6.12) |
 | POST | `/api/tasks` | `{ role: string, task?: string, title?: string, parent?: string, as?: string }` | `{ job }` |
 | POST | `/api/todos` | `{ title: string, note?: string }` | `{ job }` |
 | POST | `/api/roles/{id}/run` | `{ task?: string, title?: string }` | `{ job }`: a task of the role, queued now |
@@ -1547,7 +1551,8 @@ In the line of `status`, `address` is the URL of the page (§6.21) or null, and 
 export interface StateDocument {
   now: string;
   app: { pid: number; startedAt: string; uptimeSeconds: number; root: string; version: string };
-  company: { name: string };
+  /** `wake` says whether `commands.wake` is in `company.json` (§6.12): the page offers **Wake a worker** only then. */
+  company: { name: string; wake: boolean };
   settings: Settings;
   health: Health;
   /** At most 200: the open ones first in the order of the board (§6.19); then the ended, newest first. */
@@ -1823,6 +1828,7 @@ An event is one line of the log: `events` (§6.1), read by the command line, the
 | `job.cancelled` | `{job} cancelled by the operator`, or `{job}: cancel asked while {worker} holds it` | `{ job, role }` |
 | `job.parked` | `{job} parked by the operator` | `{ job }` |
 | `job.retried` | `{job} retried by the operator` | `{ job }` |
+| `job.woken` | `{job} woken: {command}`; when it then ends with a code that is not 0, `{job}: the wake command ended with code {n}`; when the system fails to start it after the answer, `{job}: the wake command could not be started: {said}` (§6.12) | `{ job, role, pid }` |
 | `run.queued` | `run {run} queued ({origin}): {pipeline}` | `{ run }` |
 | `run.started` | `run {run} started` | `{ run }` |
 | `run.continued` | `run {run} continues after the operator` | `{ run }` |
@@ -1925,8 +1931,8 @@ export interface CompanyConfig {
   ids: { run: string; job: string };
   /** How the command line is started on this machine. */
   cli: string;
-  /** The command strings a prompt shows. */
-  commands: { worker: string; next: string; done: string; fail: string; delegate: string };
+  /** The command strings a prompt shows. `wake` is the one command of the file that Foreman starts itself (§6.12): a command line as `transports.json` writes one, absent unless the file gives it. */
+  commands: { worker: string; next: string; done: string; fail: string; delegate: string; wake?: string[] };
   server: { port: number };
   paths: { state: string; instructions: string; automation: string };
   limits: { promptChars: number; taskChars: number; reportBytes: number; bodyBytes: number };
@@ -3163,11 +3169,12 @@ Foundation; jobs (`Queue`); timers (`TimerDefinition`); roles (`createRoles`, `b
 |---|---|
 | `src/transports/types.ts` | The declarations below |
 | `src/transports/registry.ts` | `createTransportRegistry`, `createBridgeTransport`, the two settings sections |
-| `src/transports/config.ts` | `loadTransports`: `transports.json` read and checked (§6.5.6) |
+| `src/transports/config.ts` | `loadTransports`: `transports.json` read and checked (§6.5.6); `readWakeCommand`: `commands.wake` of `company.json`, read by the rules of every command line (§6.12) |
 | `src/transports/headless.ts` | `createHeadlessTransport`: the loop of §6.12, which watches the queue and fills the free places; `DEFAULT_TRANSPORT_LOOK_MS`, `DEFAULT_LEASE_MARGIN_MS` |
 | `src/transports/attempt.ts` | The attempt of one job of a headless transport: its prompt file, its child, and the ways the attempt ends (§6.12, steps 3 to 6) |
 | `src/transports/child.ts` | `spawnChild`: a child started over node:child_process with no shell and no window, at the head of a process group where there are groups, stopped with everything it started; `Tail`: the last lines a child wrote |
 | `src/transports/worker.ts` | `createWorkerSteps`: the worker loop of §6.13, the `workers` table |
+| `src/transports/wake.ts` | `wakeWorkerOf`: the wake of §6.12, the one command of `company.json` that Foreman starts itself, started and let go |
 | `src/transports/automation.ts` | `automationPrompt`: the file of §6.14 over the default text |
 | `src/transports/index.ts` | The exports |
 | `test/transports/*.test.ts` | The tests |
@@ -3286,6 +3293,43 @@ export interface WorkerSteps {
   visit(as: string): void;
   list(): WorkerView[];
 }
+
+/** What waking says of what it started. */
+export interface Woken {
+  /** Of the process the command started; null when the system gave none. */
+  pid: number | null;
+}
+
+/** Runs the wake command of the company once for the job `id`. Throws Refusal (404, 409) and ForemanError. */
+export type WakeWorker = (id: string) => Promise<Woken>;
+
+/** What the started command looks like: node:child_process `ChildProcess` is one, and so is a test's fake. */
+export interface Woke {
+  readonly pid: number | null;
+  /** Resolves with the code the command ended with; rejects when it could not be started. */
+  readonly exited: Promise<{ code: number | null }>;
+}
+
+/** How the command is started, whatever starts it: with no window and no shell, detached, and with nothing piped — so that the process which started it is free to end. */
+export interface WokeOptions {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  windowsHide: true;
+  shell: false;
+  detached: true;
+  stdio: "ignore";
+}
+
+/** node:child_process `spawn` unless a test gives a fake. It is called with no shell and no window, and detached. */
+export type Waker = (file: string, args: string[], options: WokeOptions) => Woke;
+
+/** What the wake may be given by a test. Left out, both are the machine's own. */
+export interface WakeOptions {
+  /** node:child_process `spawn` unless a test gives a fake. */
+  spawn?: Waker;
+  /** A wait of one tick, by default: the answer of a wake waits for it, in which a program that cannot be started is said. */
+  tick?(): Promise<void>;
+}
 ```
 
 #### Exports
@@ -3308,17 +3352,21 @@ export function createTransportRegistry(): TransportRegistry;
 export function createBridgeTransport(): TransportDefinition;
 /** Throws ConfigError. */
 export function loadTransports(ctx: Ctx): HeadlessConfig[];
+/** `commands.wake` of `company.json` (§6.12) as a command line: checked by the rules of every command line. Throws ConfigError. */
+export function readWakeCommand(value: readonly string[]): string[];
 export function createHeadlessTransport(config: HeadlessConfig): TransportDefinition;
 export function createWorkerSteps(ctx: Ctx, queue: Queue): WorkerSteps;
 /** Throws ConfigError. */
 export function automationPrompt(ctx: Ctx, worker?: string): string;
+/** The wake of §6.12: null when the company gives no `commands.wake`. Throws ConfigError for a command no worker can be started with. */
+export function wakeWorkerOf(ctx: Ctx, options?: WakeOptions): WakeWorker | null;
 ```
 
 **The fake worker program** of the tests is the shared one (§7.1, `test/core/helpers/fake-worker.ts`). The `command` of a headless transport in a test is `{node}`, that file, `--prompt-file`, `{promptFile}`, `--log`, and a file of the temporary folder.
 
 #### What transports calls
 
-Foundation; jobs (`Queue`). No transport is called by the pipeline: it watches the queue.
+Foundation; jobs (`Queue`). No transport is called by the pipeline: it watches the queue. `wakeWorkerOf` is called by the composition root alone (§7.13), which hands the function it gives to http as `wakeWorker`: http is given that function, and makes no wake of its own.
 ### 7.8 health: health and doctor
 
 **Step 4. Paths: `src/health`, `test/health`.**
@@ -3570,7 +3618,8 @@ export type Html = string & { readonly kind: "html" };
 export interface StateDocument {
   now: string;
   app: { pid: number; startedAt: string; uptimeSeconds: number; root: string; version: string };
-  company: { name: string };
+  /** `wake` says whether `commands.wake` is in `company.json` (§6.12): the page offers **Wake a worker** only then. */
+  company: { name: string; wake: boolean };
   settings: Settings;
   health: Health;
   /** At most 200: the open ones first in the order of the board (§6.19); then the ended, newest first. */
@@ -3699,6 +3748,8 @@ export interface HttpOptions {
   settingsSections: SettingsSection[];
   views: HttpViews;
   actions: HttpActions;
+  /** Runs the wake command of the company for a job (§6.12); null when the company gives none, and then the row of a wake refuses. */
+  wakeWorker?: WakeWorker | null;
   /** The company's `server.port` unless given; 0 takes any free port. */
   port?: number;
   /** 24 random bytes in hex unless given. */
@@ -3981,14 +4032,14 @@ export const KERNEL_MODULES: Module[];
 | Module | Its main card (`order`) | What the card holds | Its drawer card |
 |---|---|---|---|
 | `health` | Health (10) | The status and every finding with its fix; the transport, the workers and the queue of §6.20; Stop server (`POST /api/stop`) | none |
-| `board` | The board (20) | Four columns, **Queued**, **Running**, **For you**, **Done**, of §6.19's jobs, at most 50 a column; on a job: **Take** (`POST /api/jobs/{id}/lease` as the worker `page`, then copy `job.prompt` of the answer), Cancel, Retry, Park on a task and never on a tick (§6.2.10), and Done on a to-do; a form for a new task (`POST /api/tasks`) and one for a new to-do (`POST /api/todos`) | `job`: the job whole, its prompt included |
+| `board` | The board (20) | Four columns, **Queued**, **Running**, **For you**, **Done**, of §6.19's jobs, at most 50 a column; on a job: **Take** (`POST /api/jobs/{id}/lease` as the worker `page`, then copy `job.prompt` of the answer), Cancel, Retry, Park on a task and never on a tick (§6.2.10), and Done on a to-do; a form for a new task (`POST /api/tasks`) and one for a new to-do (`POST /api/todos`) | `job`: the job whole, its prompt included; and **Wake a worker** (`POST /api/jobs/{id}/wake`, §6.12) on a job that is `queued`, when the company gives `commands.wake` |
 | `runs` | Runs (30) | The newest run that is `queued`, `running` or `waiting`, with its stages (status, attempts, time, the last lines of its log), and the runs that ended; Start a run (`POST /api/runs`); on the run: Cancel, Continue, Reject, Retry | `run` |
 | `queue` | Tick queue (40) | The ticks: `leased`, then `queued`, then the last twenty that ended, each with its run, its stage, its attempts and who holds it | none |
 | `roles` | Roles (50) | A role: its name, its purpose, its charter, what it manages and by whom it is managed, its schedule with on and off and the form of its spec, how many of its tasks wait, its last task; Run now (`POST /api/roles/{id}/run`) | `role` |
 | `timers` | Timers (60) | Every timer: its spec in words, whether it is on, its next run, its last error; on and off, the form of its spec, Fire now | `timer` |
 | `usage` | Usage (70) | The sums of §7.9 for the last seven days, by role and by worker | none |
 | `events` | Events (80) | The newest 200 events; a job's and a run's events on their drawer cards | `event` |
-| `settings` | Settings (90) | A form for every section of the card's context (`settingsSections`: the kernel's and the modules', §6.23), with what each field is about and, beside a field that has `whileRunning`, what is true while a server runs; a field of a list is one text, its items joined with `, ` | none |
+| `settings` | Settings (90) | A form for every section of the card's context (`settingsSections`: the kernel's and the modules', §6.23), with what each field is about and, beside a field that has `whileRunning`, what is true while a server runs; a field of a list is one text, its items joined with `, `; and a table of what `company.json` says, its five command strings and its wake command among them (§6.12) | none |
 
 The slice `usage` of the module `usage` is a `UsageSummary` of the last seven days.
 
@@ -4060,6 +4111,8 @@ export interface App {
   engine: Engine;
   /** Every transport: `bridge`, then one for each entry of `transports.json`. */
   transports: TransportRegistry;
+  /** Runs the wake command of the company for a job (§6.12); null when the company gives none. */
+  wakeWorker: WakeWorker | null;
   modules: ModuleRegistry;
   /** The kernel's sections and the modules'. */
   settingsSections(): SettingsSection[];
@@ -4126,7 +4179,7 @@ Every earlier area, because app is the one place that knows them all. What it do
 **`openApp`.**
 
 1. `openCtx(root, { clock })`.
-2. The registries: validators, report handlers, steps, hooks, transports (`bridge` first, then `loadTransports`).
+2. The registries: validators, report handlers, steps, hooks, transports (`bridge` first, then `loadTransports`). Then the wake, `wakeWorkerOf(ctx)` (§6.12): a `commands.wake` no worker can be started with refuses the app here, before anything runs.
 3. The queue, with the validators, the report protocol (`reportProtocol(reportHandlers, queue)`) as its accept step, its limits read from the settings, and the write-set check told to it from `worker.checkWrites` (§6.2.8).
 4. The timers; the roles; the engine; the worker steps.
 5. The module registry, whose targets are the registries above and the list of the settings sections.
@@ -4138,7 +4191,7 @@ Every earlier area, because app is the one place that knows them all. What it do
 **`startServe`.** It refuses first when a server of this company answers already (§6.21); then it listens before anything is started, and a step that throws undoes what the steps before it started (D83).
 
 1. The transport in force (`transport.id` of the settings) from the registry; one that is not registered is refused: `the transport "{id}" is not registered; the registered ones are {list}`.
-2. `createHttp`: it listens now, so a port that is taken is found with nothing to undo. It is given the routes, the cards, the slices and the settings sections (the kernel's and the modules', for the settings card), the views of health, of the transport and of usage, and the actions `wake` and `stop`.
+2. `createHttp`: it listens now, so a port that is taken is found with nothing to undo. It is given the routes, the cards, the slices and the settings sections (the kernel's and the modules', for the settings card), the views of health, of the transport and of usage, the actions `wake` and `stop`, and `app.wakeWorker`, the wake of §6.12.
 3. `engine.start()`; the transport's `start`, given the context, the queue and `app.env`; `timers.start()`; the sweep's `start`: every 30 s the leases that ran out are ended and the to-do of §6.20 is looked for.
 4. A listener of the queue, one of the engine and one of the timers (`onChange`) is connected to `changed()` of the handle: the page learns at once of a change made in this process (§6.17). A heartbeat and a line of a stage's log are not a change: the engine tells nothing of them.
 5. `server.json`: `{ pid, port, token, startedAt, root, version }`, written through a temporary file and a rename.
@@ -4418,4 +4471,6 @@ The decisions the design takes, each with the alternative an operator may prefer
 **D91. May one call lease more than one job, and what becomes of the fairness rule in a batch?** Decision: yes, through `leaseMany(options, count)`: up to `count` jobs, at most `queue.batchMax` (§6.23), in one transaction; each lease of the batch takes the job a call of `leaseNext` would take at that moment, so a tick and a task that are both ready alternate in a batch as they do between calls; a batch is all of it or none (§6.2.4). Alternative: the oldest ready jobs whatever their kind, which lets a batch of ticks hold every task back for as long as the batch is worked; or one transaction per job, which leaves a worker holding the jobs of a batch that was half leased.
 
 **D92. Where does code look for what a job wrote outside its files, and what does it do with what it finds?** Decision: in the folders that hold the files the job names, and under them, kept as a snapshot of path, size and moment at the lease and compared at the report; a file changed there that neither the job nor a job beside it names refuses the report and leaves the attempt to the worker; `worker.checkWrites`, on by default, turns it off (§6.2.8). A file is known by its size and the moment it was last written, and not by its content: one that was rewritten is not put back by hand, and the refusal says to fail the attempt instead. The snapshot is a file of the state folder and not a table, so no ledger of version 1 is changed. Alternative: the whole root, where an edit of the operator's while any job is held refuses that worker's report; or a column of `job_attempts`, which is a migration for a look that nothing else reads; or a finding of health instead of a refusal, which lets the report through and says nothing to the worker who wrote the file; or a hash of every file at the lease, which reads all it looks at and makes a file put back as it was no change.
+
+**D93. How is a worker brought to a job that waits, when nobody comes for it?** Decision: by `commands.wake` in `company.json` (§6.5.3), a command line as `transports.json` writes one, which **Wake a worker** on the drawer of a `queued` job and `POST /api/jobs/{id}/wake` (§6.16) run once for the job — started as a headless transport starts its child, and let go as the launcher lets the server go (§7.13) — leasing nothing and writing `job.woken`. Which program opens a session is the company's to say, as which program does a job is; the kernel starts none of its own. Alternative: a scheduler in the kernel that counts the jobs waiting and starts sessions by a policy, which is a second transport and a policy nobody can read in a file; `actions.wake()` alone, which makes the engine look and starts nothing where no session runs — the whole case of the bridge; or a sixth of the five command strings, which is one text a prompt shows and needs a shell to be split in two.
 

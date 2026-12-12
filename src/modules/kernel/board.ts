@@ -10,7 +10,7 @@ import type { CardContext, DrawerCard, DrawerContext, Html, MainCard } from "../
 import { html, isPagePath, pathUrl } from "../html.ts";
 import { happened, jobItem, jobMeta } from "./lines.ts";
 import type { Module } from "../types.ts";
-import { eventsOf, form, joined, moment, NOTHING, opener, page, pill } from "./parts.ts";
+import { at, eventsOf, form, joined, moment, NOTHING, opener, page, pill } from "./parts.ts";
 
 /** How many jobs a column shows at the most (§6.15). */
 const COLUMN = 50;
@@ -94,6 +94,13 @@ function result(job: Job): Html {
         )}</p>`}`;
 }
 
+/** **Wake a worker** (§6.12): for a job that waits for one, when the company gives the command. The control is not there without it. */
+function wake(job: Job, company: CardContext["state"]["company"]): Html {
+  const path = at("api", "jobs", job.id, "wake");
+  if (!company.wake || job.status !== "queued" || path === undefined) return NOTHING;
+  return html`${form({ path, toast: "A worker was woken" })}<div class="buttons"><button type="submit">Wake a worker</button></div></form>`;
+}
+
 /** One job whole (§6.15): what it asks, its prompt to copy, its files, its result, its error, and what happened to it. */
 function drawerBody({ ctx, state, item }: DrawerContext): Html {
   const job = item as Job;
@@ -105,6 +112,7 @@ function drawerBody({ ctx, state, item }: DrawerContext): Html {
     ${job.note === null ? NOTHING : html`<p class="small">Note: ${job.note}</p>`}
     ${job.cancelRequested ? html`<p class="small bad">Cancel asked: the job ends when ${job.leasedBy ?? "the worker"} reports, or when its lease runs out.</p>` : NOTHING}
     ${job.error === null ? NOTHING : html`<p class="small bad">${job.error}</p>`}
+    ${wake(job, state.company)}
     <h3>${job.kind === "todo" ? "What is asked of you" : "The task"}</h3>
     <ol>${job.task.map((line) => html`<li>${line}</li>`)}</ol>
     <h3>The prompt</h3>

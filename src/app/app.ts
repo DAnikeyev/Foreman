@@ -19,8 +19,8 @@ import { createReportHandlers, createRoles, reportProtocol, roleTimers } from ".
 import type { ReportHandlerRegistry, Roles } from "../roles/index.ts";
 import { createTimers } from "../timers/index.ts";
 import type { Timers } from "../timers/index.ts";
-import { createBridgeTransport, createHeadlessTransport, createTransportRegistry, createWorkerSteps, loadTransports, transportSettings, WORKER_SETTINGS, writesAreChecked } from "../transports/index.ts";
-import type { TransportRegistry, WorkerSteps } from "../transports/index.ts";
+import { createBridgeTransport, createHeadlessTransport, createTransportRegistry, createWorkerSteps, loadTransports, transportSettings, wakeWorkerOf, WORKER_SETTINGS, writesAreChecked } from "../transports/index.ts";
+import type { TransportRegistry, WakeWorker, WorkerSteps } from "../transports/index.ts";
 import { registerCompanyModules } from "./loader.ts";
 import type { App, AppOptions } from "./types.ts";
 
@@ -66,6 +66,8 @@ export async function openApp(root: string, options?: AppOptions): Promise<App> 
     // The bridge is built in and comes first; then one transport for each entry of transports.json (§6.12).
     transports.add(createBridgeTransport());
     for (const config of loadTransports(ctx)) transports.add(createHeadlessTransport(config));
+    // The wake command of company.json is checked as a transport's command is (§6.12): what is wrong refuses the app here, before anything runs.
+    const wakeWorker: WakeWorker | null = wakeWorkerOf(ctx);
 
     // 3. The queue, with the validators and the report protocol as its accept step. The protocol needs the queue
     //    and the queue needs the protocol: the step is bound once the queue is there, before any report can come.
@@ -124,6 +126,7 @@ export async function openApp(root: string, options?: AppOptions): Promise<App> 
       engine,
       transports,
       modules,
+      wakeWorker,
       settingsSections: () => [...sections],
       following: () => engine.following(),
       close: (): Promise<void> =>
