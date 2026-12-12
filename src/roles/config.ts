@@ -133,10 +133,22 @@ function readWrites(ctx: Ctx, where: string, value: unknown): RoleWrite[] {
   return writes;
 }
 
-/** The ids of the entries of `transports.json`, which with the bridge are what a role may name as its transport (§6.12). The other rules of that file are its own area's: only the ids are read here. */
+/**
+ * The ids of the entries of `transports.json`, which with the bridge are what a role may name as its
+ * transport (§6.12). The other rules of that file are its own area's: only the ids are read here. A
+ * file that is not there is an empty one (§6.5.1). One that is there and holds no `transports` object
+ * is refused with the words its own reader uses, for then no id can be known of it: to say "none"
+ * would send the operator to roles.json for a fault of transports.json.
+ */
 function transportIds(ctx: Ctx): string[] {
   const raw = readJsonFile(ctx.paths.transports, TRANSPORTS);
-  return isRecord(raw) && isRecord(raw.transports) ? Object.keys(raw.transports) : [];
+  if (!existsSync(ctx.paths.transports)) return [];
+  if (!isRecord(raw) || !isRecord(raw.transports)) {
+    throw new ConfigError(
+      isRecord(raw) && raw.transports === undefined ? `${TRANSPORTS}: transports is needed` : `${TRANSPORTS}: transports must be an object, one transport an entry and its id the key`,
+    );
+  }
+  return Object.keys(raw.transports);
 }
 
 /**

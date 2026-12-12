@@ -7,6 +7,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { buildTaskPrompt, buildTickPrompt, createRoles, roleViews } from "../../src/roles/index.ts";
+import { loadTransports } from "../../src/transports/index.ts";
 import { configError, refusal } from "../core/helpers/check.ts";
 import { rig, rolesFile, section, tickSpec } from "./helpers/rig.ts";
 import type { Rig } from "./helpers/rig.ts";
@@ -186,13 +187,29 @@ test("a role may name its transport: the bridge, or an id of transports.json, ke
   broken.world.write(TRANSPORTS, "{ not json");
   configError(() => read(broken), RegExp(`^${TRANSPORTS.replaceAll(".", "\\.")}: the file does not hold JSON`));
 
-  // Both files are read at every use (§6.5.1): a transport that comes to transports.json is named well from then on, and one that leaves it is refused.
+  // roles.json is read at every use, and the ids of transports.json with it whenever a role names a transport (§6.5.1, D43): a transport that comes to transports.json is named well from then on, and one that leaves it is refused.
   const late = changed(t, (file) => void (file.roles[0].transport = "late-cli"));
   configError(() => read(late), notRegistered(0, "late-cli", "none"));
   late.world.write(TRANSPORTS, JSON.stringify({ transports: { "late-cli": two["local-writer"] } }));
   assert.equal(createRoles(late.world.ctx).get("researcher").transport, "late-cli");
   late.world.write(TRANSPORTS, JSON.stringify({ transports: {} }));
   configError(() => read(late), notRegistered(0, "late-cli", "none"));
+
+  // A transports.json that is there and is not as its reader requires it is refused as its reader refuses it: the fault is named where it is, and not as a role that names none.
+  for (const [text, said] of [
+    ["{}", "transports is needed"],
+    [JSON.stringify({ transports: [] }), "transports must be an object, one transport an entry and its id the key"],
+  ] as const) {
+    late.world.write(TRANSPORTS, text);
+    const ofRoles = configError(() => read(late), `${TRANSPORTS}: ${said}`).message;
+    // What the reader of transports says of the file, the reader of roles says too: the two never disagree on what is wrong.
+    const ofTransports = configError(() => loadTransports(late.world.ctx), new RegExp(`^${TRANSPORTS.replaceAll(".", "\\.")}: ${said}`)).message;
+    assert.ok(ofTransports.startsWith(ofRoles), `the roles read says what the transports read says (${ofRoles})`);
+  }
+  // With no role naming a transport the ids are not read at all: a file that is wrong there is for the next start to say.
+  const plain = rig(t);
+  plain.world.write(TRANSPORTS, "{}");
+  assert.equal(createRoles(plain.world.ctx).list().length, 3);
 });
 
 test("3. get of a role nobody knows: 404, with the roles there are", (t) => {
