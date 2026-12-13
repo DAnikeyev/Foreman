@@ -32,7 +32,7 @@ test("4. leaseNext leases the oldest: leasedBy, leaseUntil is 30 min ahead, atte
   // The job comes whole: a worker needs nothing else to do the work and to report.
   assert.deepEqual([job?.prompt, job?.promptChars, job?.task, job?.writes], [older.prompt, older.promptChars, older.task, older.writes]);
   assert.deepEqual(r.queue.get(older.id), job);
-  assert.deepEqual(r.attempts(), [{ jobId: older.id, attempt: 1, worker: "ann", startedAt: iso(at), endedAt: null, wallMs: null, outcome: "running", reported: null, error: null }]);
+  assert.deepEqual(r.attempts(), [{ jobId: older.id, attempt: 1, worker: "ann", startedAt: iso(at), endedAt: null, wallMs: null, outcome: "running", reported: null, error: null, refusals: null }]);
   assert.deepEqual(r.kinds(), ["job.created", "job.created", "job.leased"]);
   assert.equal(r.messages().at(-1), `${older.id} leased by ann (attempt 1)`);
   assert.equal(r.queue.get(newer.id)?.status, "queued", "one job a call");

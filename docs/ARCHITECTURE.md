@@ -207,7 +207,7 @@ The board's four columns and the job states: **Queued** lists `queued` and `park
 
 **The migration rule.**
 
-1. Migrations are one ordered list in `src/core/migrations.ts`: `{ version, name, sql }`. Version 1 creates every table of version 0; version 2 adds the column `reported` to `job_attempts`.
+1. Migrations are one ordered list in `src/core/migrations.ts`: `{ version, name, sql }`. Version 1 creates every table of version 0; version 2 adds the column `reported` to `job_attempts`, and version 3 the column `refusals`.
 2. Opening always runs one `BEGIN IMMEDIATE` transaction, whatever the version: the version is read inside it, and every migration that is missing is applied inside it. `BEGIN IMMEDIATE` takes the write lock, so two processes that open one new file apply the migration once: the second waits for the first. A migration's `sql` is applied as it is, and its first line sets `PRAGMA user_version`, so the version moves with the change or not at all.
 3. Additive only. A migration may `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS` and `ALTER TABLE … ADD COLUMN`. It never drops, renames or retypes, and it never changes a row. A migration that has shipped is never edited: a change to the schema is a new migration at the end of the list.
 4. A file whose `user_version` is higher than the newest migration is refused and nothing is written: `this ledger was written by a newer Foreman (schema {n}; this one knows {m})`.
@@ -224,7 +224,7 @@ The board's four columns and the job states: **Queued** lists `queued` and `park
 | `runs` | One run | pipeline |
 | `stages` | One stage of a run | pipeline |
 | `jobs` | One job: a tick, a task or a to-do | jobs (pipeline and roles give it ticks and tasks through `Queue`) |
-| `job_attempts` | One attempt of a job: the usage row, with what its worker reported (§6.11) | jobs |
+| `job_attempts` | One attempt of a job: the usage row, with what its worker reported and the refusals its report met (§6.11) | jobs |
 | `timers` | One timer: its schedule and when it is due | timers |
 | `workers` | One worker name: its last visit, its sitting, its stop flag | transports |
 
@@ -375,6 +375,14 @@ PRAGMA user_version = 2;
 ALTER TABLE job_attempts ADD COLUMN reported TEXT;
 ```
 
+**Migration 3.** The refusals the report of an attempt met go on the row of the attempt, and nowhere else (§6.11, D100):
+
+```sql
+PRAGMA user_version = 3;
+
+ALTER TABLE job_attempts ADD COLUMN refusals TEXT;
+```
+
 **Columns of `jobs` in words.**
 
 | Column | Of a tick or a task | Of a to-do |
@@ -495,11 +503,13 @@ Nothing is accepted before code has looked at it. In order:
 2. `file` is made a relative path with forward slashes (§7.1, `toRelative`) and compared to `writes`. It must be one of them, else `{id} is not accepted: "{file}" is not a file the job names. Write {writes joined with ", "}, and report one of them` (409).
 3. **The built-in check**, on every path of `writes`: the file is there, is a file, is not empty, and is at most `limits.reportBytes` bytes. Each problem is one line: `{path}: missing`, `{path}: empty`, `{path}: is {n} bytes; the most a written file may be is {m}`.
 4. **The validators** (§6.8): the one registered for the job's role, when there is one. It returns problems, each naming a file and what to fix.
-5. Problems: one refusal, 409: `{id} is not accepted: {problems joined with "; "}`. The job stays `leased`: the attempt goes on, and the worker fixes what the message names and reports again.
+5. Problems: one refusal, 409: `{id} is not accepted: {problems joined with "; "}`. The job stays `leased`: the attempt goes on, and the worker fixes what the message names and reports again. The message goes on the row of the attempt that runs (§6.11, `refusals`), and nowhere else.
 6. One transaction. The job is read again. Not `leased` any more: `{id} is {status}: its lease ran out while the report was checked` (409). What the worker reported of its usage, when it reported one (`reported`, looked at for its shape before step 1: 400 otherwise), goes on the row of the attempt, be the job accepted here or cancelled (§6.11). `cancelRequested` set: the job becomes `cancelled` (J7) and the answer is `{id} was cancelled by the operator while it ran` (409). Otherwise the job becomes `done`: `doneAt`, `result = { file, bytes, todos }`, no lease, no error; the `job_attempts` row ends with `outcome = done`; then the **accept steps** run (§6.7: the report protocol) and may add to `result.todos` or refuse; last the event `job.done`.
-7. An accept step that throws undoes the whole transaction: the job stays `leased` and nothing it wrote remains. Its message is prefixed with `section "{heading}": ` when it is a section handler's.
+7. An accept step that throws undoes the whole transaction: the job stays `leased` and nothing it wrote remains. Its message is prefixed with `section "{heading}": ` when it is a section handler's. A refusal it throws is kept on the row of the attempt like any other, once the transaction is undone.
 
 The file of step 2 is the accepted file. The **report** of a job is the first path of `writes`.
+
+**Where a refusal is kept.** Every refusal the acceptance gives while a worker holds the job — that of a usage of another shape among them — is put on the row of the attempt that runs, `refusals` of `job_attempts` (§6.11), once the acceptance has thrown: the job and its attempt are as they were, no event is written, and no listener is told. A refusal for a job no worker holds keeps nothing, for it is nobody's attempt: a report that is late keeps nothing, as it keeps no usage. (D100)
 
 **The write-set check** runs once steps 2 to 5 have found nothing, and before the transaction of step 6, while `worker.checkWrites` is on (§6.23). At every lease, once it has committed — and never inside a transaction, not one of a caller's that holds the lease, as the worker loop's does (§6.13) — the kernel looks at the folders that hold the files of `writes`, and at what is under them, and keeps what stood there — each file by its size and by the moment it was last written, and by a digest of its content where the look reads it — in `{paths.watch}/{jobId}.json`. A link is not followed, and a folder that is one is judged by where the disk says it leads (§7.1). The state folder is left out — a job whose file is in it is held to nothing — and so is `.git` wherever it is, a folder or the file of a worktree. A job whose file is at the root of the company has the whole root around it, less those two: whatever changes anywhere else while it is held refuses its report. A look reads by content what is at most 1,048,576 bytes a file and 16,777,216 bytes every file together, as the walk meets them: a file past either, and one the disk would not read, is kept by its size and its moment alone. At the report it looks again: a file that is not as it stood there — rewritten, added or taken away — which the job does not name, refuses the report — `{id} is not accepted: changed while the job was held, outside the files it names: {paths, at most five, sorted} — and {n} more. {how it is cleared}` (409, and without ` — and {n} more` when all are named) — and the job stays `leased`, as in step 5. How it is cleared depends on what the files are. When every one is new: `Take {it | them} away, then report again`. When one was rewritten or taken away and every such file was read by content, at the lease and at the report: `Take away what is new, put back what was rewritten or taken away as it was, then report again` — such a file is known by its content, and one put back as it was is no change, whatever its moment is now. When one of them was not, at either look: `Take away what is new, put back what was rewritten or taken away as it was, then report again; a file the check does not read by content cannot be put back by hand, for its moment is the clock's: fail the attempt ({commands.fail}), and the next one is held to what stands at its lease` — that file is known by the moment it was last written, and a file put back has a new one (D97). Not the job's to answer for: every path of its `writes`, and every path of `writes` of another job whose attempt was running at any moment since this one started. Nothing is said when there is no snapshot to compare with: a job leased while the check was off, a snapshot kept for another attempt, one that cannot be read, more files around than a snapshot keeps (5000, counted as the look is made, a file and not a visit), or a look the disk would not let finish — a folder not to be opened, a file not to be sized, a folder of the job's files that leads out of the root. A look is never kept in part: a part would refuse a report for files that never moved. A snapshot kept before there were digests holds none, and every file of it is known as one the look did not read. The snapshot goes once the end of its attempt has stood in the ledger, however it ends: a report that an accept step refuses leaves it, and the next report is held to the check still.
 
@@ -1158,6 +1168,7 @@ Every attempt of a job is one row of `job_attempts`. The queue writes it in the 
 | `outcome` | `running`, `done`, `failed` (the worker reported `--fail`, or its program failed), `lease-expired`, `cancelled` |
 | `error` | The attempt's reason |
 | `reported` | What its worker reported of its usage with its report (below): a JSON object, or null |
+| `refusals` | The refusals its report met (below): a JSON object, or null |
 
 A **usage row** is one of these joined with its job, which gives `kind`, `role` and `promptChars`: the prompt's characters, the wall time of the attempt, and the outcome. A to-do has no rows.
 
@@ -1175,6 +1186,8 @@ A **usage row** is one of these joined with its job, which gives `kind`, `role` 
 - **The file of the command line is read only under the company folder.** A path that leaves it is refused, 403, by the words of §7.1 (`inside`). One that cannot be read is 400, `--usage names a file that cannot be read: {why}. {how}`, and one of more than `limits.bodyBytes` bytes is 400, `--usage names a file of more than {n} bytes. {how}` — whether it was so when it was looked at by its size or so by what was read. One that is not JSON is 400, `--usage names a file that is not JSON: {why}. {how}`; a byte order mark before its text, as an editor of Windows saves, is no part of it. The file is no file of the job's: written in a folder the write-set check looks at (§6.2.8), it refuses the report as a file added there until it is taken away. It belongs under the state folder, which that check leaves out.
 - **A count left out is null, and never a zero:** no sum says that a worker gave what it did not.
 - The usage is looked at for its shape before anything else of the acceptance (§6.2.8): a refusal costs no attempt, and the worker reports again. What is kept stands or falls with the acceptance: an accept step that refuses undoes it with the rest. A report that comes for a job cancelled while it ran ends the attempt `cancelled`, and what it brought stays on the row: the harness counted the tokens either way. A report that is late keeps nothing.
+
+**What a report was refused by.** Each refusal the acceptance of §6.2.8 gives the report of an attempt that runs is kept on the row of the attempt, in `refusals`: `{ all, last: [{ at, message }] }` — how many in all, and the last twenty (`MOST_REFUSALS`), the oldest first, each with its moment and the message the worker got, cut to its first 2,000 characters (`REFUSED_CHARS`). It is kept once the acceptance has thrown, so that what a step of the acceptance wrote is undone first; a report for a job no worker holds keeps nothing. Nothing else changes: no event is written and no listener is told. `attemptsOf(ledger, jobId)` gives the attempts of a job as the areas read them (§7.3), and the drawers of a job and of a run make of them a timeline (§7.12). (D100)
 
 **A sum of reports is its own** (`reported`, beside the measured counts of every sum of §7.9): `attempts` is how many attempts reported, and each count is the sum of those that gave it — null where none did. It is never added to `promptChars` or `wallMs`, which are measured; `foreman usage` and the Usage card show the two apart. A cost is given to nine places.
 
@@ -2390,6 +2403,7 @@ Nothing in `src`. Node built-ins in the tests.
 | `src/jobs/queue.ts` | `createQueue`: `enqueue`, `get`, `list`, `leaseNext`, `leaseMany`, `lease`, `expire`, `oldestReady` |
 | `src/jobs/complete.ts` | `complete`, `fail`: the checks, the validators, the accepting transaction |
 | `src/jobs/reported.ts` | `reportedUsage`: the shape of what a worker reports of its usage (§6.11), and nothing more |
+| `src/jobs/attempts.ts` | `attemptsOf`: the attempts of a job as the areas read them, each with the refusals its report met; and `keepRefused`, which puts a refusal on the row of the attempt that runs (§6.11) |
 | `src/jobs/watch.ts` | The write-set check (§6.2.8): the look at the folders of a job's files, the snapshot kept from its lease to its report, and what changed there outside the files the job names |
 | `src/jobs/operator.ts` | `cancel` and its cascade, `park`, `retry`, `openTodo`, `finishTodo`, `cancelRunJobs` |
 | `src/jobs/transitions.ts` | The transitions of §6.2.3 that more than one part of the queue makes, each one way: a lease, the end of an attempt that went wrong, a cancellation asked for or at once, the cascade of a cancelled parent, and the end of the leases that ran out |
@@ -2411,6 +2425,34 @@ export type JobStatus = "queued" | "leased" | "done" | "failed" | "cancelled" | 
 export type JobOrigin = "pipeline" | "timer" | "operator" | "role" | "report" | "health";
 /** How an attempt ended. */
 export type AttemptOutcome = "running" | "done" | "failed" | "lease-expired" | "cancelled";
+
+/** A refusal a report met while an attempt ran: when, and the message the worker got. */
+export interface RefusalNote {
+  at: string;
+  message: string;
+}
+
+/** What the row of an attempt keeps of the refusals its report met (§6.11, D100): how many in all, and the last ones. */
+export interface AttemptRefusals {
+  /** How many the report met, those kept and those that went before them. */
+  all: number;
+  /** At most twenty, the oldest first. */
+  last: RefusalNote[];
+}
+
+/** One attempt of a job as the areas read it: who took it, when, how long it ran, how it ended, and what its report was refused by. */
+export interface AttemptRow {
+  attempt: number;
+  worker: string;
+  startedAt: string;
+  /** Null while it runs. */
+  endedAt: string | null;
+  /** Null while it runs. */
+  wallMs: number | null;
+  outcome: AttemptOutcome;
+  error: string | null;
+  refusals: AttemptRefusals;
+}
 
 export interface WrittenFile {
   /** Relative to the root, forward slashes. */
@@ -2663,6 +2705,12 @@ export function backoffMinutes(limits: QueueLimits, attempts: number): number;
 export function createValidatorRegistry(): ValidatorRegistry;
 /** §6.11. The shape of what a worker reports of its usage, and nothing more. Throws Refusal (400). */
 export function reportedUsage(value: unknown): ReportedUsage;
+/** §6.11. The most refusals an attempt keeps (twenty): the last. */
+export const MOST_REFUSALS: number;
+/** §6.11. The most a kept refusal says (2,000 characters): a worker gets its message in full, and the row keeps its beginning. */
+export const REFUSED_CHARS: number;
+/** §6.11. The attempts of a job, the first first, each with who took it, how long it ran, how it ended and what its report was refused by. */
+export function attemptsOf(ledger: Ledger, jobId: string): AttemptRow[];
 export function createQueue(ctx: Ctx, options?: QueueOptions): Queue;
 /** What a look reads by content: the most a file may weigh, and the most every file together may. */
 export type Reads = { file: number; total: number };
@@ -4215,6 +4263,7 @@ Every earlier area, each command through the function of its row of §6.16: foun
 | `src/modules/given.ts` | What a module hands to other registries: a settings section, a timer, a step, a validator, a report handler, a transport and hooks, read with the module named |
 | `src/modules/kernel/parts.ts` | The pieces every kernel card is built of: how a moment and a time are said, a status as a pill, and the controls that ask the page to POST, to open a drawer or to copy a text |
 | `src/modules/kernel/lines.ts` | What more than one kernel card draws the same way: a job with the operator's acts on it, the facts and the controls of a timer, a run with its acts |
+| `src/modules/kernel/timeline.ts` | The timeline of the drawer of a job and of the drawer of a run: what the log says and what the rows of the attempts and of the stages add, in one list, oldest first (§6.11) |
 | `src/modules/kernel/health.ts`, `src/modules/kernel/digest.ts`, `src/modules/kernel/board.ts`, `src/modules/kernel/runs.ts`, `src/modules/kernel/queue.ts`, `src/modules/kernel/roles.ts`, `src/modules/kernel/timers.ts`, `src/modules/kernel/usage.ts`, `src/modules/kernel/events.ts`, `src/modules/kernel/settings.ts` | One file a kernel module |
 | `src/modules/kernel/index.ts` | `KERNEL_MODULES`, in the order of §6.15 |
 | `src/modules/index.ts` | The exports |
@@ -4325,8 +4374,8 @@ export const KERNEL_MODULES: Module[];
 |---|---|---|---|
 | `health` | Health (10) | The status and every finding with its fix; the transports, each with the roles it serves (§6.12), the workers and the queue of §6.20; Stop server (`POST /api/stop`) | none |
 | `digest` | Digest (15) | The company at a glance for the last twenty-four hours, as `foreman digest` says it (§6.18, §7.11): the jobs that wait, by role; what waits for the operator; what failed, each with its error and the way to its drawer; the runs by status; the timers that are due; the usage, measured and reported apart | none |
-| `board` | The board (20) | Four columns, **Queued**, **Running**, **For you**, **Done**, of §6.19's jobs, at most 50 a column; on a job: **Take** (`POST /api/jobs/{id}/lease` as the worker `page`, then copy `job.prompt` of the answer), Cancel, Retry, Park on a task and never on a tick (§6.2.10), and Done on a to-do; a form for a new task (`POST /api/tasks`) and one for a new to-do (`POST /api/todos`) | `job`: the job whole, its prompt included; the transport its role names, when it names one (§6.12); and **Wake a worker** (`POST /api/jobs/{id}/wake`, §6.12) on a job that is `queued`, when the company gives `commands.wake` |
-| `runs` | Runs (30) | The newest run that is `queued`, `running` or `waiting`, with its stages (status, attempts, time, the last lines of its log), and the runs that ended; Start a run (`POST /api/runs`); on the run: Cancel, Continue, Reject, Retry | `run` |
+| `board` | The board (20) | Four columns, **Queued**, **Running**, **For you**, **Done**, of §6.19's jobs, at most 50 a column; on a job: **Take** (`POST /api/jobs/{id}/lease` as the worker `page`, then copy `job.prompt` of the answer), Cancel, Retry, Park on a task and never on a tick (§6.2.10), and Done on a to-do; a form for a new task (`POST /api/tasks`) and one for a new to-do (`POST /api/todos`) | `job`: the job whole, its prompt included, and its timeline (§6.11); the transport its role names, when it names one (§6.12); and **Wake a worker** (`POST /api/jobs/{id}/wake`, §6.12) on a job that is `queued`, when the company gives `commands.wake` |
+| `runs` | Runs (30) | The newest run that is `queued`, `running` or `waiting`, with its stages (status, attempts, time, the last lines of its log), and the runs that ended; Start a run (`POST /api/runs`); on the run: Cancel, Continue, Reject, Retry | `run`, with its timeline |
 | `queue` | Tick queue (40) | The ticks: `leased`, then `queued`, then the last twenty that ended, each with its run, its stage, its attempts and who holds it | none |
 | `roles` | Roles (50) | A role: its name, its purpose, its charter, what it manages and by whom it is managed, the transport it names (§6.12), its schedule with on and off and the form of its spec, how many of its tasks wait, its last task; Run now (`POST /api/roles/{id}/run`) | `role` |
 | `timers` | Timers (60) | Every timer: its spec in words, whether it is on, its next run, its last error; on and off, the form of its spec, Fire now | `timer` |
@@ -4336,11 +4385,11 @@ export const KERNEL_MODULES: Module[];
 
 The slice `usage` of the module `usage` is a `UsageSummary` of the last seven days. The slice `digest` of the module `digest` is a `Digest` of the last twenty-four hours, read by the one function the command `digest` prints (§7.11).
 
-The drawer card `job` shows the job whole: its prompt in a `<pre>` with **Copy prompt**, a `data-copy-text` that holds the prompt (§6.15: no lease is taken to read or to copy a prompt), its task, its files, its result and its error.
+The drawer card `job` shows the job whole: its prompt in a `<pre>` with **Copy prompt**, a `data-copy-text` that holds the prompt (§6.15: no lease is taken to read or to copy a prompt), its task, its files, its result and its error. Last comes **the timeline** (`jobTimeline`, §6.11): what the log says of the job and what the rows of its attempts add, in one list, oldest first. Where two lines share a moment: the end of an attempt comes before the lines of the log, for the attempt ends before the log says what became of the job; a refusal comes after them, for it met a report made once the job was leased — unless it is of the moment its attempt ended, and then it comes first; and the end of a stage comes after them, for a stage ends once the log has said what became of its job. The log gives its lines as the Events card draws them. A row gives one line at the end of its attempt — `attempt {n} with {worker}: {how it ended}, {how long}`, and `accepted` for an attempt whose report was accepted — and, before it, one line for each refusal its report met, at its moment, with the message the worker got, in the words of the page and in red; where more refusals went before than the row keeps, the first of them says how many. An attempt that runs gives a line at now, the last of the list: `attempt {n} with {worker}: running, {how long} so far`. The drawer card `run` ends with its timeline likewise (`runTimeline`): the lines of its log, and for each stage that began one line at its end — `stage {name}: {status}, {n} attempt(s)`, and for a job stage how long it waited — while a stage that goes on is a line at now with how long it has gone on. A timeline holds the newest 1,000 lines of a log, and the first of them says so where more went before. A timeline with nothing in it says that nothing is in the log yet.
 
 #### What modules calls
 
-Every earlier area, for its types and for what a card reads: foundation, jobs, timers, roles, pipeline, transports, health, usage, http; and from cli the one function `digestOf`, with the types of what it gives, which the Digest card and the command `digest` share (D99). It never starts anything and writes only through what a card's attribute asks the page to POST.
+Every earlier area, for its types and for what a card reads: foundation, jobs, timers, roles, pipeline, transports, health, usage, http; from jobs `attemptsOf`, for the timeline of the drawer of a job (§6.11); and from cli the one function `digestOf`, with the types of what it gives, which the Digest card and the command `digest` share (D99). It never starts anything and writes only through what a card's attribute asks the page to POST.
 ### 7.13 app: the composition root, the launcher
 
 **Step 7. Paths: `src/app`, `test/app`.**
@@ -4784,3 +4833,4 @@ The decisions the design takes, each with the alternative an operator may prefer
 
 **D99. Of what is a digest made, and where does its one function live?** Decision: `digestOf(ctx, hours)`, in cli (§7.11), read by the command `digest` and by the slice of the Digest card (§6.15), so that what a director reads in a prompt and what a person sees on the page are one reading. It is made of what each area owns — the jobs, the to-dos, the runs and the timers counted on the ledger as `status` counts them, and the usage summed by the usage area, which takes a window in hours beside its days and the moment of the digest to measure it from, for the clock is read once — and it writes nothing. Every list holds its most — ten of what waits for the operator, twenty of the rest — and says how many there are in all; a count that is zero is said. The card is second on the page, after health: what is wrong comes first, then the company at a glance. It lives in cli because cli is the first area that sees every area a digest reads — jobs, timers, pipeline, usage — and a module may import an area of an earlier step: `digestOf` is the one value modules take from cli, with the types of its line. This amends D27, which made the cards nine. Alternative: an area of its own — refused, for it would move the number of every area after it in §7, which the document and the code cite by number; alternative: the composition root giving the command the function, as it gives `serve` — refused, for then a command line with nothing wired could not answer, where `status` and `usage` answer; alternative: the command and the card each composing the parts — refused, for two compositions drift apart.
 
+**D100. Where is a refusal of a report kept, and how does a drawer show how a job went?** Decision: on the row of the attempt that runs. `job_attempts` gains the column `refusals` by migration 3 — `{ all, last }`, the last twenty with how many in all, each with its moment and the message the worker got — which the queue writes once the acceptance has thrown (§6.2.8), so that what a step of the acceptance wrote is undone first. Nothing else changes: no event is written and no listener is told, for a refusal leaves the job and its attempt as they were and wakes nobody; a report for a job no worker holds keeps nothing. `attemptsOf(ledger, jobId)` gives the attempts of a job as rows (§7.3), and the drawer of a job and the drawer of a run read the log and these rows as one timeline, oldest first (`src/modules/kernel/timeline.ts`, §7.12): the log says what became of the item at each moment, the row of an attempt how long it ran and what its report was refused by, the row of a stage how many attempts it took and how long it waited. The acceptance keeps a refusal that it catches, and no caller does: a caller that reads the message is told by the Refusal it gets, and the page and the next worker by the row. Alternative: an event of a new kind, `job.report.refused`, in the log — refused, for the log is what wakes the page and a worker, and a refusal must wake nobody: it would have told every listener of what is no change of the job, and every reader of the log would have had to learn to pass it by. Alternative: a table of refusals of its own — refused, for a refusal is a fact of one attempt, as the usage a worker reports is (D98), and what belongs to a row belongs on it. Alternative: the drawers reading `job_attempts` themselves — refused, for the mapping of a row to what the areas read is the queue's, and two readings of one table drift apart.

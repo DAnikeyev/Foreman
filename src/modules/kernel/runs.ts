@@ -9,9 +9,10 @@ import type { CardContext, DrawerCard, DrawerContext, Html, MainCard } from "../
 import { getRun, loadPipelines, runView } from "../../pipeline/index.ts";
 import type { RunView, StageView } from "../../pipeline/index.ts";
 import { html } from "../html.ts";
-import { happened, runActions, runMeta } from "./lines.ts";
+import { runActions, runMeta } from "./lines.ts";
 import type { Module } from "../types.ts";
-import { eventsOf, form, lasted, moment, NOTHING, opener, page, pill } from "./parts.ts";
+import { form, lasted, moment, NOTHING, opener, page, pill } from "./parts.ts";
+import { runTimeline } from "./timeline.ts";
 
 /** How many lines of a stage's log the card shows. The drawer shows the whole tail the view keeps, which is the pipeline's own limit. */
 const CARD_LINES = 5;
@@ -113,11 +114,11 @@ function body(context: CardContext): Html {
     ${ended(context.state.runs.filter((run) => !GOING.includes(run.status)), title)}`;
 }
 
-function drawerBody({ ctx, item }: DrawerContext): Html {
+function drawerBody({ ctx, state, item }: DrawerContext): Html {
   const run = item as RunView;
   return html`${going(run, readPipelines(ctx).pipelines.find((one) => one.id === run.pipeline)?.title ?? run.pipeline, WHOLE_TAIL)}
-    <h3>What happened</h3>
-    ${happened(eventsOf(ctx, "runId", run.id))}`;
+    <h3>The timeline</h3>
+    ${runTimeline(ctx, run, state.now)}`;
 }
 
 const card: MainCard = { slot: "main", id: "runs", title: "Runs", order: 30, render: (context) => page(body(context)) };

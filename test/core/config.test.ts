@@ -271,7 +271,7 @@ test("36. openCtx on a folder without company/ makes the state folder and the le
   assert.equal(now(ctx), "2026-01-15T09:00:00.000Z");
   assert.equal(ctx.paths.ledger, join(root, "company", "state", "foreman.db"));
   assert.equal(existsSync(ctx.paths.ledger), true);
-  assert.equal(ctx.ledger.schemaVersion, 2);
+  assert.equal(ctx.ledger.schemaVersion, 3);
   assert.equal(ctx.company.name, basename(root));
   assert.deepEqual(readdirSync(join(root, "company")), ["state"], "and nothing else is written for a company that has no file");
   closeCtx(ctx);

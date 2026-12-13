@@ -8,6 +8,34 @@ export type JobOrigin = "pipeline" | "timer" | "operator" | "role" | "report" | 
 /** How an attempt ended. */
 export type AttemptOutcome = "running" | "done" | "failed" | "lease-expired" | "cancelled";
 
+/** A refusal a report met while an attempt ran: when, and the message the worker got. */
+export interface RefusalNote {
+  at: string;
+  message: string;
+}
+
+/** What the row of an attempt keeps of the refusals its report met (§6.11, D100): how many in all, and the last ones. */
+export interface AttemptRefusals {
+  /** How many the report met, those kept and those that went before them. */
+  all: number;
+  /** At most twenty, the oldest first. */
+  last: RefusalNote[];
+}
+
+/** One attempt of a job as the areas read it: who took it, when, how long it ran, how it ended, and what its report was refused by. */
+export interface AttemptRow {
+  attempt: number;
+  worker: string;
+  startedAt: string;
+  /** Null while it runs. */
+  endedAt: string | null;
+  /** Null while it runs. */
+  wallMs: number | null;
+  outcome: AttemptOutcome;
+  error: string | null;
+  refusals: AttemptRefusals;
+}
+
 export interface WrittenFile {
   /** Relative to the root, forward slashes. */
   path: string;
