@@ -4,14 +4,13 @@
 // timer or a run are the same wherever the operator meets it, and each is offered only where the
 // ledger would take it (§6.2.9, §6.2.10, §6.3.8).
 
-import type { EventRow } from "../../core/index.ts";
 import type { Html } from "../../http/index.ts";
 import type { JobView } from "../../jobs/index.ts";
 import type { Run } from "../../pipeline/index.ts";
 import { describeSpec } from "../../timers/index.ts";
 import type { TimerRow, TimerSpec } from "../../timers/index.ts";
 import { html } from "../html.ts";
-import { at, button, buttons, eventItem, moment, NOTHING, opener, PAGE, pill } from "./parts.ts";
+import { at, button, buttons, moment, NOTHING, opener, PAGE, pill } from "./parts.ts";
 
 /** Where each of the operator's acts on a job is theirs: a cancel (J10, J11), a retry (J9), a park (J8). A to-do is never parked, and a tick is never retried by itself. */
 const CANCELABLE: readonly string[] = ["queued", "parked", "leased", "failed", "open"];
@@ -156,11 +155,6 @@ export function timerControls(id: string, row: TimerRow, fire: boolean): Html {
       ${fire ? button("Fire now", { path: `${base}/fire`, confirm: `Run ${id} now? Its action runs as it does when the timer is due, and the schedule does not move.` }) : NOTHING}
     </div>
     ${specForms(base, row.spec)}`;
-}
-
-/** The events of one item as a list, oldest first; a sentence when the log holds none. */
-export function happened(events: readonly EventRow[]): Html {
-  return events.length === 0 ? html`<p class="small muted">Nothing is in the log.</p>` : html`<ol class="list">${events.map(eventItem)}</ol>`;
 }
 
 /** What is said of a run: its id, its pipeline, who queued it, and when. */

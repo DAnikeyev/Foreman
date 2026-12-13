@@ -145,8 +145,14 @@ const VERSION_2 = `PRAGMA user_version = 2;
 
 ALTER TABLE job_attempts ADD COLUMN reported TEXT;`;
 
+/** Version 3: the refusals the report of an attempt met, on the row of the attempt (§6.2.8, D100). */
+const VERSION_3 = `PRAGMA user_version = 3;
+
+ALTER TABLE job_attempts ADD COLUMN refusals TEXT;`;
+
 /** The migrations, version 1 first (§6.1). */
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "the tables of version 0", sql: VERSION_1 },
   { version: 2, name: "the usage a worker reports", sql: VERSION_2 },
+  { version: 3, name: "the refusals a report met", sql: VERSION_3 },
 ];

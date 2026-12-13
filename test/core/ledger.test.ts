@@ -76,7 +76,7 @@ function seed(ledger: Ledger): void {
 /** The newest version of the schema: what a new ledger has, and what a ledger of an earlier version comes to. */
 const NEWEST = MIGRATIONS[MIGRATIONS.length - 1].version;
 
-test("1. a new ledger: the folder and the file are made, schemaVersion is the newest, 2, the journal mode is wal, and the tables are exactly those of §6.1", (t) => {
+test("1. a new ledger: the folder and the file are made, schemaVersion is the newest, 3, the journal mode is wal, and the tables are exactly those of §6.1", (t) => {
   const { root, file, open } = scratch(t);
   assert.equal(existsSync(file), false, "nothing is there before the opening");
   const ledger = open();
@@ -84,7 +84,7 @@ test("1. a new ledger: the folder and the file are made, schemaVersion is the ne
   assert.equal(relative(root, file).split(sep).join("/"), "company/state/foreman.db");
   assert.ok(statSync(file).size > 0, "the file is there and is not empty");
   assert.equal(ledger.schemaVersion, NEWEST);
-  assert.equal(NEWEST, 2);
+  assert.equal(NEWEST, 3);
   assert.equal(ledger.isOpen, true);
   assert.equal(queryOne(ledger, "PRAGMA journal_mode")?.journal_mode, "wal");
   assert.equal(queryOne(ledger, "PRAGMA foreign_keys")?.foreign_keys, 1);
@@ -122,7 +122,7 @@ test("3. a file whose user_version is higher than the newest migration is refuse
   newer.exec("PRAGMA user_version = 9");
   newer.close();
 
-  failure(() => openLedger(file), "ledger.unreadable", "this ledger was written by a newer Foreman (schema 9; this one knows 2)");
+  failure(() => openLedger(file), "ledger.unreadable", "this ledger was written by a newer Foreman (schema 9; this one knows 3)");
 
   const raw = new DatabaseSync(file);
   assert.equal(raw.prepare("PRAGMA user_version").get()?.user_version, 9, "the version is as the newer Foreman left it");
@@ -190,31 +190,31 @@ test("6. a ledger whose write lock is held: openLedger waits busyTimeoutMs and t
   await removeDir(root);
 });
 
-test("5. a ledger written when the newest version was 1 is opened by this Foreman: the missing migration is applied once, and every row is as it was with the new column null", (t) => {
+test("5. a ledger written when the newest version was 2 is opened by this Foreman: the missing migration is applied once, and every row is as it was with the new column null", (t) => {
   const { file, open } = scratch(t);
-  // A ledger as the Foreman of version 1 left it: the first migration alone, its rows, and its version.
+  // A ledger as the Foreman of the version before left it: every migration but the newest, its rows, and its version.
   mkdirSync(dirname(file), { recursive: true });
   const old = new DatabaseSync(file);
-  old.exec(MIGRATIONS[0].sql);
+  for (const migration of MIGRATIONS.slice(0, -1)) old.exec(migration.sql);
   const asItWas = rawOf(old, file);
   seed(asItWas);
   const before = rows(asItWas);
   old.close();
 
   const ledger = open();
-  assert.equal(ledger.schemaVersion, 2);
+  assert.equal(ledger.schemaVersion, 3);
   const columns = query(ledger, "PRAGMA table_info(job_attempts)").map((row) => [row.name, row.type, row.dflt_value]);
-  assert.deepEqual(columns.at(-1), ["reported", "TEXT", null], "the migration only adds: a column, at the end, with no default");
+  assert.deepEqual(columns.at(-1), ["refusals", "TEXT", null], "the migration only adds: a column, at the end, with no default");
   // Every row of every table as it was; the one table that gained a column answers null in it.
   const after = rows(ledger);
   for (const name of TABLES) {
     assert.deepEqual(
-      after[name].map((row) => (name === "job_attempts" ? Object.fromEntries(Object.entries(row).filter(([column]) => column !== "reported")) : row)),
+      after[name].map((row) => (name === "job_attempts" ? Object.fromEntries(Object.entries(row).filter(([column]) => column !== "refusals")) : row)),
       before[name],
       name,
     );
   }
-  assert.deepEqual(after.job_attempts.map((row) => row.reported), [null]);
+  assert.deepEqual(after.job_attempts.map((row) => row.refusals), [null]);
   // Opened again: nothing more moves.
   const second = open();
   assert.deepEqual(shape(second), shape(ledger));

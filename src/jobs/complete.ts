@@ -12,6 +12,7 @@ import { fillCommand, inside, query, Refusal, samePath, toRelative } from "../co
 import type { Ctx } from "../core/index.ts";
 import { attemptStart, attemptTime, changeJob, cut, endAttempt, existing, jobById, keepReported, momentOf, REASON_CHARS } from "./rows.ts";
 import type { Core } from "./rows.ts";
+import { keepRefused } from "./attempts.ts";
 import { cancelLeased, doneEvent, endLeases, expireNow, release } from "./transitions.ts";
 import { reportedUsage } from "./reported.ts";
 import type { AcceptStep, Job, JobResult, Queue, ReportedUsage, TodoInput, ValidatorRegistry, WrittenText } from "./types.ts";
@@ -139,7 +140,33 @@ export function createAcceptance(core: Core, options: AcceptanceOptions): Pick<Q
     }
   }
 
+  /**
+   * A report that is refused leaves its message on the row of the attempt that runs (§6.2.8, D100), and
+   * nothing else: the job is as it was, no event is written and no listener is told. The message is the one
+   * the worker got, as it got it: nothing of the row's own is put before it. It is put there once the
+   * acceptance has thrown, so that what an accept step wrote is undone and the refusal stands. A report
+   * for a job no worker holds keeps nothing, and a fault that is no refusal is not the report's to answer for.
+   */
+  function refused(id: string, refusal: Refusal): void {
+    try {
+      const job = jobById(ledger, id);
+      if (job === undefined || job.status !== "leased") return;
+      keepRefused(ledger, job, { at: momentOf(ctx).at, message: refusal.message });
+    } catch {
+      // The refusal is the worker's to have; a row that cannot be written now does not hide it.
+    }
+  }
+
   async function complete(id: string, file: string, reported?: ReportedUsage): Promise<Job> {
+    try {
+      return await accept(id, file, reported);
+    } catch (error) {
+      if (error instanceof Refusal) refused(id, error);
+      throw error;
+    }
+  }
+
+  async function accept(id: string, file: string, reported?: ReportedUsage): Promise<Job> {
     // What the worker reports of its usage is looked at for its shape before anything else: a refusal leaves the lease to the worker, as every refusal here does.
     const usage = reported === undefined ? undefined : reportedUsage(reported);
     // 1. What ran out is ended first: a report that arrives after its lease ran out is refused.

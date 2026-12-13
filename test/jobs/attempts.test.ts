@@ -28,7 +28,7 @@ test("12. expire: a lease that ran out puts the job back with a backoff of 1 min
   );
   // The attempt ended when its lease ran out, and took no more than the lease.
   assert.deepEqual(r.attempts(), [
-    { jobId: job.id, attempt: 1, worker: "ann", startedAt: iso(r.t0), endedAt: iso(r.t0 + 30 * MINUTE), wallMs: 30 * MINUTE, outcome: "lease-expired", reported: null, error: "the lease ran out" },
+    { jobId: job.id, attempt: 1, worker: "ann", startedAt: iso(r.t0), endedAt: iso(r.t0 + 30 * MINUTE), wallMs: 30 * MINUTE, outcome: "lease-expired", reported: null, error: "the lease ran out", refusals: null },
   ]);
   assert.equal(r.messages().at(-1), `${job.id} back in the queue, next attempt in 1 min (after 1 attempt: the lease ran out)`);
   assert.equal(r.queue.expire(), 0, "a job that is not leased is left alone by a second look");

@@ -8,9 +8,10 @@ import type { Job } from "../../jobs/index.ts";
 import type { JobView } from "../../jobs/index.ts";
 import type { CardContext, DrawerCard, DrawerContext, Html, MainCard } from "../../http/index.ts";
 import { html, isPagePath, pathUrl } from "../html.ts";
-import { happened, jobItem, jobMeta } from "./lines.ts";
+import { jobItem, jobMeta } from "./lines.ts";
 import type { Module } from "../types.ts";
-import { at, eventsOf, form, joined, moment, NOTHING, opener, page, pill } from "./parts.ts";
+import { at, form, joined, moment, NOTHING, opener, page, pill } from "./parts.ts";
+import { jobTimeline } from "./timeline.ts";
 
 /** How many jobs a column shows at the most (§6.15). */
 const COLUMN = 50;
@@ -134,8 +135,8 @@ function drawerBody({ ctx, state, item }: DrawerContext): Html {
     ${job.writes.length === 0 ? html`<p class="small muted">None: a to-do writes no file.</p>` : html`<ul>${job.writes.map((file) => html`<li class="mono">${file}</li>`)}</ul>`}
     <h3>The result</h3>
     ${result(job)}
-    <h3>What happened</h3>
-    ${happened(eventsOf(ctx, "jobId", job.id))}`;
+    <h3>The timeline</h3>
+    ${jobTimeline(ctx, job, state.now)}`;
 }
 
 const card: MainCard = { slot: "main", id: "board", title: "The board", order: 20, render: (context) => page(body(context)) };
