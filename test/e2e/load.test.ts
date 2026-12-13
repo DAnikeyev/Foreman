@@ -95,7 +95,7 @@ test("1. the example loads: openApp and startServe, and doctor finds no problem"
   // What the module registered: a validator for each role, the handler of one section, one slice and one card, after those of the kernel.
   assert.deepEqual(app.validators.roles().sort(), ["researcher", "reviewer"]);
   assert.deepEqual(app.modules.list().map((one) => one.id), [...KERNEL_MODULES.map((one) => one.id), "desk"]);
-  assert.deepEqual(app.modules.slices.map((one) => one.id), ["usage", "reports"]);
+  assert.deepEqual(app.modules.slices.map((one) => one.id), ["digest", "usage", "reports"]);
   assert.deepEqual(app.transports.ids(), ["bridge", "fake-cli"]);
 
   // The timers: the routine and one for each role. Each is off until the operator turns it on, with the schedule of the file.
@@ -114,7 +114,7 @@ test("1. the example loads: openApp and startServe, and doctor finds no problem"
   assert.deepEqual([health.ok, health.status, health.findings, health.transport?.id, health.app.pid, health.app.root], [true, "ok", [], "bridge", process.pid, r.root]);
   assert.deepEqual([served.handle.transport, served.handle.pid === process.pid], ["bridge", true]);
 
-  // The state document: the company's name, the nine cards of the kernel and the one of the example, in that order.
+  // The state document: the company's name, the ten cards of the kernel and the one of the example, in that order.
   const state = body<StateDocument>(await served.get("/api/state"));
   assert.equal(state.company.name, "Research desk");
   assert.deepEqual(state.cards.map((card) => card.id), [...KERNEL_CARDS, "reports"]);

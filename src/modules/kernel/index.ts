@@ -5,6 +5,7 @@
 
 import type { Module } from "../types.ts";
 import { board } from "./board.ts";
+import { digest } from "./digest.ts";
 import { events } from "./events.ts";
 import { health } from "./health.ts";
 import { queue } from "./queue.ts";
@@ -15,4 +16,4 @@ import { timers } from "./timers.ts";
 import { usage } from "./usage.ts";
 
 /** The kernel's own modules, in the order below. */
-export const KERNEL_MODULES: Module[] = Object.freeze([health, board, runs, queue, roles, timers, usage, events, settings]) as unknown as Module[];
+export const KERNEL_MODULES: Module[] = Object.freeze([health, digest, board, runs, queue, roles, timers, usage, events, settings]) as unknown as Module[];

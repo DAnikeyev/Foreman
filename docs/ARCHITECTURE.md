@@ -1431,7 +1431,7 @@ A form's fields are sent by name: text as a string, `type="number"` as a number,
 
 **Settings sections.** A module may add a section (§6.23). Its `id` is unique and is never one of the kernel's.
 
-**The kernel's modules.** The modules area writes the kernel's own cards as modules, in `KERNEL_MODULES`: `health`, `board`, `runs`, `queue`, `roles`, `timers`, `usage`, `events`, `settings` (§7.12), in the order of the page.
+**The kernel's modules.** The modules area writes the kernel's own cards as modules, in `KERNEL_MODULES`: `health`, `digest`, `board`, `runs`, `queue`, `roles`, `timers`, `usage`, `events`, `settings` (§7.12), in the order of the page.
 
 ### 6.16 The HTTP route table
 
@@ -1576,6 +1576,7 @@ Every command prints **exactly one line** on stdout: a JSON object, ending with 
 | `settings` | none | `{ ok: true, settings, sections }` |
 | `settings set {section} '{json}'` | the fields as JSON | `{ ok: true, settings }`; with `note` when a server of the company answers and a field the JSON names has `whileRunning` (§6.23) |
 | `usage` | `--days {n}`, `--role {r}`, `--worker {w}`, `--job {id}` | `{ ok: true, usage }`: of one job alone when `--job` is given; what was measured and what the workers reported, apart (§6.11) |
+| `digest` | `--hours {n}` | `{ ok: true, at, since, hours, jobs: { queued, leased, parked }, forYou: { todos, runs, todosInAll, runsInAll }, failed: { jobs, runs, jobsInAll, runsInAll }, runs, timers, timersInAll, usage }`: the company at a moment, for the last hours — 24 unless said (§7.11) |
 | `events` | `--before {id}`, `--limit {n}` | `{ ok: true, events }` |
 
 In the line of `status`, `address` is the URL of the page (§6.21) or null, and `problems` and `warnings` of `health` are numbers: how many findings of that severity `doctor` would print.
@@ -3738,8 +3739,10 @@ export type * from "./types.ts";
 
 /** The rows of the attempts, newest first. Throws Refusal (400) for a `since` that is not a moment as the ledger keeps it. */
 export function usageRows(ctx: Ctx, filter?: UsageFilter): UsageRow[];
-/** Their sums; `days` is 7 unless given. Throws Refusal (400) for a `since` that is not a moment as the ledger keeps it, and for a `days` that is not a whole number from 0 to 100000000. */
-export function usageSummary(ctx: Ctx, filter?: UsageFilter & { days?: number }): UsageSummary;
+/** The most hours a window can be (8784, a year of days of 24 hours): past it a window is given in days, and the command line of §7.11 holds `--hours` to it. */
+export const MOST_HOURS: number;
+/** Their sums; `days` is 7 unless given, and none of them when `hours` is given; `hours` is added to the days; `at` is the moment the window is measured from, as the ledger keeps it, and now where it is not given — and then the clock is not read. Throws Refusal (400) for a `since` that is not a moment as the ledger keeps it, for a `days` that is not a whole number from 0 to 100000000, and for an `hours` that is not a whole number from 0 to 8784. */
+export function usageSummary(ctx: Ctx, filter?: UsageFilter & { days?: number; hours?: number; at?: string }): UsageSummary;
 ```
 
 #### What usage calls
@@ -3995,6 +3998,7 @@ Every earlier area: foundation; jobs; timers; roles (`roleViews`); pipeline (`ru
 | `src/cli/timers.ts` | `timer …` |
 | `src/cli/settings.ts` | `settings`, `settings set` |
 | `src/cli/status.ts` | `status`, `doctor`, `usage`, `events` |
+| `src/cli/digest.ts` | `digest`, and `digestOf`, which the Digest card reads too (§6.15) |
 | `src/cli/serve.ts` | `serve`, `start`, `stop` |
 | `src/cli/init.ts` | `init` and the skeleton it writes |
 | `src/cli/index.ts` | The exports |
@@ -4009,6 +4013,8 @@ import type { HealthCheck } from "../health/index.ts";
 import type { SettingsSection } from "../core/index.ts";
 import type { ValidatorRegistry } from "../jobs/index.ts";
 import type { ReportSectionHandler } from "../roles/index.ts";
+import type { RunStatus } from "../pipeline/index.ts";
+import type { ReportedSum } from "../usage/index.ts";
 
 /** What the composition root gives the commands that need every area: `src/app/wiring.ts`, handed on by `src/cli/wiring.ts` (§7.11). Each function takes the root of the company as `runCli` resolved it (§6.18). */
 export interface CliDeps {
@@ -4057,6 +4063,99 @@ export interface CommandDef {
   usage: string;
   about: string;
 }
+
+/** What a digest says of one to-do that waits for the operator. */
+export interface DigestTodo {
+  id: string;
+  title: string;
+  /** When it was opened. */
+  since: string;
+}
+
+/** What a digest says of one run that waits for the operator at a gate. */
+export interface DigestWaiting {
+  id: string;
+  pipeline: string;
+  /** When the stage it waits at began, as the Runs card says it (§6.3.8). */
+  since: string;
+}
+
+/** What a digest says of one job that failed in the time named. */
+export interface DigestFailure {
+  id: string;
+  title: string;
+  /** Null is a job without a role. */
+  role: string | null;
+  attempts: number;
+  /** When it failed. */
+  at: string;
+  /** Its last error, as the ledger keeps it. */
+  error: string;
+}
+
+/** What a digest says of one run that failed, or that the operator rejected, in the time named. */
+export interface DigestRunFailure {
+  id: string;
+  pipeline: string;
+  status: "failed" | "rejected";
+  /** When it ended. */
+  at: string;
+  error: string;
+}
+
+/** What a digest says of one timer that is due: on, and its moment come. */
+export interface DigestTimer {
+  id: string;
+  title: string;
+  /** The moment that was to fire it. */
+  dueAt: string;
+}
+
+/** What was measured of one role. */
+export interface DigestMeasured {
+  role: string;
+  attempts: number;
+  promptChars: number;
+  wallMs: number;
+}
+
+/** What the workers of one role reported; a role whose workers reported nothing is not in the list. */
+export interface DigestReported extends ReportedSum {
+  role: string;
+}
+
+/** The usage of the time named: what the kernel measured and what the workers reported, apart, each in all and by role; and how many attempts ended each way. */
+export interface DigestUsage {
+  measured: { attempts: number; promptChars: number; wallMs: number; byRole: DigestMeasured[] };
+  reported: ReportedSum & { byRole: DigestReported[] };
+  /** Every outcome, at zero where none is: a reader never meets a count that is missing. */
+  byOutcome: Record<string, number>;
+}
+
+/**
+ * The company at a moment, for the last `hours`: what `foreman digest` prints, and what the Digest card
+ * draws from the same function (§6.18, §6.15).
+ */
+export interface Digest {
+  /** The moment the digest was made, as the ledger keeps it. */
+  at: string;
+  /** Where the time named begins. */
+  since: string;
+  hours: number;
+  /** The jobs that wait, by role: `queued` for a worker (one in a backoff among them), `leased` with one, `parked` by the operator. A role with none is not named. */
+  jobs: { queued: Record<string, number>; leased: Record<string, number>; parked: Record<string, number> };
+  /** What waits for the operator: the to-dos that are open and the runs at a gate, the oldest first, at most ten each; and how many there are in all. */
+  forYou: { todos: DigestTodo[]; runs: DigestWaiting[]; todosInAll: number; runsInAll: number };
+  /** What failed in the time named, each with its last error: the newest first, at most twenty each; and how many there are. */
+  failed: { jobs: DigestFailure[]; runs: DigestRunFailure[]; jobsInAll: number; runsInAll: number };
+  /** Every run, by status: a status with none says zero. */
+  runs: Record<RunStatus, number>;
+  /** The timers that are on and whose moment has come, the most overdue first, at most twenty. */
+  timers: DigestTimer[];
+  /** How many timers are due, where the list holds its most. */
+  timersInAll: number;
+  usage: DigestUsage;
+}
 ```
 
 #### Exports
@@ -4067,6 +4166,12 @@ export type * from "./types.ts";
 
 /** Every command of §6.18, as data: what `help` prints and the docs test reads. */
 export const COMMANDS: CommandDef[];
+/** How many hours back a digest covers unless said (24); how many of a list it holds at the most (twenty); and how many of what waits for the operator (ten). */
+export const DIGEST_HOURS: number;
+export const MOST_DIGEST: number;
+export const MOST_WAITING: number;
+/** §6.18, §6.15. The company at this moment, for the last `hours`: what `digest` prints and what the Digest card draws. Reads the ledger and writes nothing. */
+export function digestOf(ctx: Ctx, hours?: number): Digest;
 /** Runs one command line. `deps` is null when nothing is wired. Exit code 0 or 1. */
 export function runCli(argv: string[], deps: CliDeps | null, io?: CliIo): Promise<number>;
 ```
@@ -4078,6 +4183,18 @@ export function runCli(argv: string[], deps: CliDeps | null, io?: CliIo): Promis
 The doctor's config files: `pipeline.json` and `transports.json` are read through `loadPipelines` and `loadTransports` of their areas, and `company.json` and `roles.json` by foundation and roles; each is given to `assessHealth` as a `ConfigReader`. `commands.wake` of `company.json` is read besides by transports, through `readWakeCommand`, by the rules of every command line (§6.12), as the app reads it: what would refuse a server is a finding here. `doctor` and `status` take the rest of what they give `assessHealth` from `deps`, where there is one. From `deps.extensions(root)`, awaited, when `deps.extensions` is there: the ids registered (`transportIds`), the roles that have a validator (`validatedRoles`) and the health checks of the modules; without it the ids are `["bridge"]`, the roles none and the checks none. The id of the transport in force is `transport.id` of the settings, or null when the settings cannot be read, and `staleMs` is `DEFAULT_STALE_MS`; `alive` is left out, so that a pid is asked of the machine. `doctor` and `status` have the port and the answer from `deps.launcher.probe(root)`, which is `launcherProbe` (§7.13) and asks the port of §6.21. A `port` of null means there was none to ask: `doctor` then makes no finding of the server, and `status` says `running: false` with `address` null. With nothing wired (`deps.launcher` is not there) both do the same.
 
 **`settings` and `settings set`.** The sections are the kernel's three, in the order of §6.23: `transport`, from `transportSettings(isRegistered)`, `queue`, `QUEUE_SETTINGS`, and `worker`, `WORKER_SETTINGS`; then those of the company's modules, the `settingsSections` of what `deps.extensions(root)` gives when there is one. `isRegistered` is true for an id of the `transportIds` of the same, and for `bridge` alone when `deps.extensions` is not there. So a transport of `transports.json` is accepted by `settings set transport` in a company without a module as in one with (§7.13). `settings` reads with `readSettings`, and `settings set` changes through `changeSettings` (§6.23); a name that is no section is refused with `no settings section "{section}": the sections are {list}`. When the JSON names a field that has `whileRunning`, `settings set` asks through `serverAnswers(scope)` — the launcher's probe of `deps`, the same that `status` and `doctor` read — whether the server of this company answers, and says the sentence as `note` when it does (§6.23).
+
+**`digest`.** One line for a person or for a director: the company at a moment, for the last hours — 24 unless `--hours` says other, a whole number from 1 to 8784 (`MOST_HOURS` of the usage area, a year of days). `digestOf(ctx, hours)` reads the ledger, reads the clock once, and writes nothing, and the page's Digest card reads the same function (§6.15), so the two cannot disagree (D99). The line is `{ ok: true, at, since, hours, jobs, forYou, failed, runs, timers, timersInAll, usage }`:
+
+- `at` is the moment the digest was made — the one reading of the clock — and `since` where the time named begins. Everything in the line stands as it stood at `at`, and every list of the time named is of the one window.
+- `jobs`: the jobs that wait, by role — `queued` for a worker (one in a backoff among them), `leased` with one, `parked` by the operator. A role with none is not named; a to-do is nobody's role.
+- `forYou`: what waits for the operator — the to-dos that are open, and the runs at a gate, each with the moment the stage it waits at began, as the Runs card says it (§6.3.8) — the oldest first, at most ten each (`MOST_WAITING`), with `todosInAll` and `runsInAll` for how many there are.
+- `failed`: what failed in the time named, each with its last error — the jobs that are `failed` and failed since `since`, and the runs that failed or that the operator rejected since then — the newest first, at most twenty each (`MOST_DIGEST`), with `jobsInAll` and `runsInAll` for how many there are.
+- `runs`: every run by status, each of the seven statuses said, at zero where there is none.
+- `timers`: the timers that are on and whose moment has come by `at` — a moment equal to `at` has come — the most overdue first, at most twenty (`MOST_DIGEST`), with `timersInAll` for how many there are.
+- `usage`: what the usage area sums for the same window (`usageSummary` with `hours`, and with `at` for the moment to measure from, so that the clock is not read a second time): what was measured, in all and by role; what the workers reported, in all and by role — a role whose workers reported nothing is not under the reports; and how many attempts ended each way.
+
+The card's slice is of a day, whatever a command asks for.
 
 #### What cli calls
 
@@ -4098,7 +4215,7 @@ Every earlier area, each command through the function of its row of §6.16: foun
 | `src/modules/given.ts` | What a module hands to other registries: a settings section, a timer, a step, a validator, a report handler, a transport and hooks, read with the module named |
 | `src/modules/kernel/parts.ts` | The pieces every kernel card is built of: how a moment and a time are said, a status as a pill, and the controls that ask the page to POST, to open a drawer or to copy a text |
 | `src/modules/kernel/lines.ts` | What more than one kernel card draws the same way: a job with the operator's acts on it, the facts and the controls of a timer, a run with its acts |
-| `src/modules/kernel/health.ts`, `src/modules/kernel/board.ts`, `src/modules/kernel/runs.ts`, `src/modules/kernel/queue.ts`, `src/modules/kernel/roles.ts`, `src/modules/kernel/timers.ts`, `src/modules/kernel/usage.ts`, `src/modules/kernel/events.ts`, `src/modules/kernel/settings.ts` | One file a kernel module |
+| `src/modules/kernel/health.ts`, `src/modules/kernel/digest.ts`, `src/modules/kernel/board.ts`, `src/modules/kernel/runs.ts`, `src/modules/kernel/queue.ts`, `src/modules/kernel/roles.ts`, `src/modules/kernel/timers.ts`, `src/modules/kernel/usage.ts`, `src/modules/kernel/events.ts`, `src/modules/kernel/settings.ts` | One file a kernel module |
 | `src/modules/kernel/index.ts` | `KERNEL_MODULES`, in the order of §6.15 |
 | `src/modules/index.ts` | The exports |
 | `test/modules/*.test.ts` | The tests |
@@ -4207,6 +4324,7 @@ export const KERNEL_MODULES: Module[];
 | Module | Its main card (`order`) | What the card holds | Its drawer card |
 |---|---|---|---|
 | `health` | Health (10) | The status and every finding with its fix; the transports, each with the roles it serves (§6.12), the workers and the queue of §6.20; Stop server (`POST /api/stop`) | none |
+| `digest` | Digest (15) | The company at a glance for the last twenty-four hours, as `foreman digest` says it (§6.18, §7.11): the jobs that wait, by role; what waits for the operator; what failed, each with its error and the way to its drawer; the runs by status; the timers that are due; the usage, measured and reported apart | none |
 | `board` | The board (20) | Four columns, **Queued**, **Running**, **For you**, **Done**, of §6.19's jobs, at most 50 a column; on a job: **Take** (`POST /api/jobs/{id}/lease` as the worker `page`, then copy `job.prompt` of the answer), Cancel, Retry, Park on a task and never on a tick (§6.2.10), and Done on a to-do; a form for a new task (`POST /api/tasks`) and one for a new to-do (`POST /api/todos`) | `job`: the job whole, its prompt included; the transport its role names, when it names one (§6.12); and **Wake a worker** (`POST /api/jobs/{id}/wake`, §6.12) on a job that is `queued`, when the company gives `commands.wake` |
 | `runs` | Runs (30) | The newest run that is `queued`, `running` or `waiting`, with its stages (status, attempts, time, the last lines of its log), and the runs that ended; Start a run (`POST /api/runs`); on the run: Cancel, Continue, Reject, Retry | `run` |
 | `queue` | Tick queue (40) | The ticks: `leased`, then `queued`, then the last twenty that ended, each with its run, its stage, its attempts and who holds it | none |
@@ -4216,13 +4334,13 @@ export const KERNEL_MODULES: Module[];
 | `events` | Events (80) | The newest 200 events; a job's and a run's events on their drawer cards | `event` |
 | `settings` | Settings (90) | A form for every section of the card's context (`settingsSections`: the kernel's and the modules', §6.23), with what each field is about and, beside a field that has `whileRunning`, what is true while a server runs; a field of a list is one text, its items joined with `, `; and a table of what `company.json` says, its five command strings and its wake command among them (§6.12) | none |
 
-The slice `usage` of the module `usage` is a `UsageSummary` of the last seven days.
+The slice `usage` of the module `usage` is a `UsageSummary` of the last seven days. The slice `digest` of the module `digest` is a `Digest` of the last twenty-four hours, read by the one function the command `digest` prints (§7.11).
 
 The drawer card `job` shows the job whole: its prompt in a `<pre>` with **Copy prompt**, a `data-copy-text` that holds the prompt (§6.15: no lease is taken to read or to copy a prompt), its task, its files, its result and its error.
 
 #### What modules calls
 
-Every earlier area, for its types and for what a card reads: foundation, jobs, timers, roles, pipeline, transports, health, usage, http. It never starts anything and writes only through what a card's attribute asks the page to POST.
+Every earlier area, for its types and for what a card reads: foundation, jobs, timers, roles, pipeline, transports, health, usage, http; and from cli the one function `digestOf`, with the types of what it gives, which the Digest card and the command `digest` share (D99). It never starts anything and writes only through what a card's attribute asks the page to POST.
 ### 7.13 app: the composition root, the launcher
 
 **Step 7. Paths: `src/app`, `test/app`.**
@@ -4522,7 +4640,7 @@ The decisions the design takes, each with the alternative an operator may prefer
 
 **D26. How is the page made?** Decision: cards are HTML rendered on the server with an escaping tag; the page is a generic shell that carries out what the attributes ask. Alternative: render in the browser from the state document; then a company module cannot add a card without shipping a script.
 
-**D27. Which cards does the page have?** Decision: the nine of §6.15, among them a **Runs** card (the run with its stages and its logs) and a **Timers** card (every timer, the routine and a module's included). Alternative: the run inside the tick queue card, and the timers inside the roles card and the settings card.
+**D27. Which cards does the page have?** Decision: the nine of §6.15, among them a **Runs** card (the run with its stages and its logs) and a **Timers** card (every timer, the routine and a module's included). Alternative: the run inside the tick queue card, and the timers inside the roles card and the settings card. Amended by D99: ten cards — a **Digest** card second on the page, after health.
 
 **D28. What may a company module import?** Decision: types only, with `import type`; what it uses at runtime it receives as its `ModuleApi`: the `html` tag, the errors, the clock, the paths, `addEvent`, and `query` and `queryOne` to read (D66). Alternative: an import of the package by name at runtime, which needs a build before the example can run from the sources.
 
@@ -4663,4 +4781,6 @@ The decisions the design takes, each with the alternative an operator may prefer
 **D97. Is a file of the write-set check known by its content?** Decision: yes, where a look reads it. A look reads by content what is at most 1,048,576 bytes a file and 16,777,216 bytes every file together, as the walk meets them, and keeps beside the size and the moment of each a digest of its content, the first 16 bytes of SHA-256 (§6.2.8). Where the lease and the report both read a file, its content alone says whether it is as it stood: one put back as it was is no change, whatever its moment is now, and the refusal says to put it back. A file past either bound, one the disk would not read, and every file of a snapshot kept before there were digests are known as they were, by size and moment, and cannot be put back by hand: of them the refusal says to fail the attempt. This amends D92, which chose size and moment alone because a hash of every file would read all it looked at: two bounds keep what a look reads small. Alternative: to compare by size and moment first and to read by content only a file that moved — refused, for it reads as much wherever a file is put back, which is the case the digest is for, and it makes the rule two rules.
 
 **D98. How does a token reach the ledger, and what does the kernel do with it?** Decision: by a report alone. `tick done {id} --ok {file} --usage {json}` takes `{ model, inputTokens, outputTokens }` and may take `cachedTokens`, `reasoningTokens` and `costUsd`, and the body of the page's door takes the same JSON as `usage` of `POST /api/jobs/{id}/done`; the shape alone is checked (§6.11), and a cost is at most 10^15, that no sum of costs stops being a number. What is given stands on the row of the attempt, in a column of its own (`reported`, the second migration), and is summed on its own (`reported` of every sum of §7.9), never with the characters and the time the kernel measured. A count left out is null, and never a zero. The usage may be given as the path of a file, read only under the company folder and at most `limits.bodyBytes` bytes. A report that comes for a job cancelled while it ran keeps its usage on the row: the harness counted the tokens either way. Alternative: estimate tokens from the characters of the prompt — refused, for an estimate cannot see what was read from the cache, which is most of a long session, and a number kept as a count would say what nobody counted (the guide, "Measuring token use"). Alternative: a column a count — refused for one column: what a worker may leave out is null in it as it would be in each, and a count a later harness adds is then a change of the shape and not of the table. Alternative: every field needed — refused, for a harness that prints no cost would have a zero kept as if it had said one.
+
+**D99. Of what is a digest made, and where does its one function live?** Decision: `digestOf(ctx, hours)`, in cli (§7.11), read by the command `digest` and by the slice of the Digest card (§6.15), so that what a director reads in a prompt and what a person sees on the page are one reading. It is made of what each area owns — the jobs, the to-dos, the runs and the timers counted on the ledger as `status` counts them, and the usage summed by the usage area, which takes a window in hours beside its days and the moment of the digest to measure it from, for the clock is read once — and it writes nothing. Every list holds its most — ten of what waits for the operator, twenty of the rest — and says how many there are in all; a count that is zero is said. The card is second on the page, after health: what is wrong comes first, then the company at a glance. It lives in cli because cli is the first area that sees every area a digest reads — jobs, timers, pipeline, usage — and a module may import an area of an earlier step: `digestOf` is the one value modules take from cli, with the types of its line. This amends D27, which made the cards nine. Alternative: an area of its own — refused, for it would move the number of every area after it in §7, which the document and the code cite by number; alternative: the composition root giving the command the function, as it gives `serve` — refused, for then a command line with nothing wired could not answer, where `status` and `usage` answer; alternative: the command and the card each composing the parts — refused, for two compositions drift apart.
 

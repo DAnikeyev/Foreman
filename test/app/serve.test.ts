@@ -25,7 +25,7 @@ const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 /** A pid no process runs under: what an app of a test says of itself, so that a test tells it from its own. */
 const PID = 4_000_000;
 /** The ids of the cards of the kernel's modules, in the order of the page. */
-const CARDS = ["health", "board", "runs", "queue", "roles", "timers", "usage", "events", "settings"];
+const CARDS = ["health", "digest", "board", "runs", "queue", "roles", "timers", "usage", "events", "settings"];
 
 interface ServerFile {
   pid: number;

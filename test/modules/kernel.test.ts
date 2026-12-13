@@ -1,4 +1,4 @@
-// The kernel's cards (§7.12): nine modules in the order of the page; each card
+// The kernel's cards (§7.12): ten modules in the order of the page; each card
 // renders on an empty company and on a full one; every text a person or a model wrote comes out
 // escaped; every link is one of this page; and nothing is there that the page's policy refuses.
 
@@ -9,6 +9,8 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { configError } from "../core/helpers/check.ts";
 import { nextId } from "../../src/core/index.ts";
+import { DIGEST_HOURS, digestOf } from "../../src/cli/index.ts";
+import type { Digest } from "../../src/cli/index.ts";
 import type { DrawerCard, MainCard } from "../../src/http/index.ts";
 import type { ReportedUsage } from "../../src/jobs/index.ts";
 import { KERNEL_STATE_KEYS } from "../../src/http/index.ts";
@@ -24,6 +26,7 @@ import type { Rig } from "./helpers/rig.ts";
 /** The modules of §6.15 in the order of the page: the id, the title of their card, its order, and the kinds of their drawers. */
 const TABLE: readonly [id: string, title: string, order: number, drawers: readonly string[]][] = [
   ["health", "Health", 10, []],
+  ["digest", "Digest", 15, []],
   ["board", "The board", 20, ["job"]],
   ["runs", "Runs", 30, ["run"]],
   ["queue", "Tick queue", 40, []],
@@ -87,7 +90,7 @@ async function accepted(r: Rig, file: string): Promise<string> {
   return job.id;
 }
 
-test("12. every kernel module has an id and a title; their ids are the nine of §6.15; their orders rise as in the table", () => {
+test("12. every kernel module has an id and a title; their ids are the ten of §6.15; their orders rise as in the table", () => {
   assert.deepEqual(KERNEL_MODULES.map((one) => one.id), IDS);
   assert.ok(Object.isFrozen(KERNEL_MODULES));
   for (const [id, title, order, kinds] of TABLE) {
@@ -114,7 +117,7 @@ test("12. every kernel module has an id and a title; their ids are the nine of �
     mains.map((card) => [card.id, card.order]),
     TABLE.map((one) => [one[0], one[2]]),
   );
-  assert.deepEqual(registry.slices.map((slice) => slice.id), ["usage"]);
+  assert.deepEqual(registry.slices.map((slice) => slice.id), ["digest", "usage"]);
   assert.equal(registry.routes.length, 0);
   assert.equal(registry.healthChecks.length, 0);
   assert.deepEqual(registry.list(), KERNEL_MODULES);
@@ -124,8 +127,9 @@ test("12. every kernel module has an id and a title; their ids are the nine of �
   configError(() => registry.register({ id: "company", title: "Company", cards: [card] }), /^the module "company": the card "board" is registered twice$/);
   configError(() => registry.register({ id: "company", title: "Company", cards: [{ ...card, id: "own" }, drawer] }), /^the module "company": the drawer of the kind "job" is registered twice$/);
   configError(() => registry.register({ id: "company", title: "Company", slices: [{ id: "usage", read: () => 1 }] }), /^the slice "usage" is registered twice$/);
-  // The one slice is not a key of the document, which is the kernel's to fill (§6.19).
+  // A slice is not a key of the document, which is the kernel's to fill (§6.19).
   assert.equal(KERNEL_STATE_KEYS.includes("usage"), false);
+  assert.equal(KERNEL_STATE_KEYS.includes("digest"), false);
 });
 
 test("13. every kernel main card renders on an empty company without throwing, and its HTML is a string", async (t) => {
@@ -364,4 +368,183 @@ test("the Usage card draws what was measured and what the workers reported apart
     ["m-1", "1", "12000", "9000", "800", "0.04"],
     ["m-2", "1", "100", "—", "10", "—"],
   ]);
+});
+
+/** A digest as a slice hands it to a card: one of everything, for the branches of the card. */
+const FULL: Digest = {
+  at: "2026-12-13T10:00:00.000Z",
+  since: "2026-12-12T10:00:00.000Z",
+  hours: 24,
+  jobs: { queued: { writer: 2, editor: 1 }, leased: { writer: 1 }, parked: { reviewer: 1 } },
+  forYou: {
+    todos: [{ id: "j-1", title: "Approve <b>the budget</b>", since: "2026-12-13T09:00:00.000Z" }],
+    runs: [{ id: "r-1", pipeline: "brief", since: "2026-12-13T09:30:00.000Z" }],
+    todosInAll: 1,
+    runsInAll: 1,
+  },
+  failed: {
+    jobs: [{ id: "j-5", title: "Write the draft", role: "writer", attempts: 3, at: "2026-12-13T09:45:00.000Z", error: "after 3 attempts: <i>no source</i>" }],
+    runs: [{ id: "r-2", pipeline: "brief", status: "rejected", at: "2026-12-13T08:00:00.000Z", error: "rejected by the operator" }],
+    jobsInAll: 1,
+    runsInAll: 1,
+  },
+  runs: { queued: 0, running: 1, waiting: 1, done: 4, failed: 1, rejected: 0, cancelled: 2 },
+  timers: [{ id: "routine", title: "The routine", dueAt: "2026-12-13T08:00:00.000Z" }],
+  timersInAll: 1,
+  usage: {
+    measured: {
+      attempts: 3,
+      promptChars: 3000,
+      wallMs: 125_000,
+      byRole: [
+        { role: "writer", attempts: 2, promptChars: 2000, wallMs: 125_000 },
+        { role: "editor", attempts: 1, promptChars: 1000, wallMs: 0 },
+      ],
+    },
+    reported: {
+      attempts: 1,
+      inputTokens: 12000,
+      outputTokens: 800,
+      cachedTokens: 9000,
+      reasoningTokens: null,
+      costUsd: 0.04,
+      byRole: [{ role: "writer", attempts: 1, inputTokens: 12000, outputTokens: 800, cachedTokens: 9000, reasoningTokens: null, costUsd: 0.04 }],
+    },
+    byOutcome: { running: 0, done: 2, failed: 1, "lease-expired": 0, cancelled: 0 },
+  },
+};
+
+/** The Digest card, drawn from a digest the test made: what a card is given by its slice. */
+function drawDigest(r: Rig, digest: unknown): string {
+  const card = KERNEL_MODULES.find((one) => one.id === "digest")?.cards?.[0] as MainCard;
+  return String(card.render({ ctx: r.ctx, state: {} as never, slices: { digest }, settingsSections: [] }));
+}
+
+test("the Digest card draws what its slice says: the jobs that wait by role, what waits for the operator, what failed with its error, the runs, the timers that are due, and the usage apart", async (t) => {
+  const r = await rig(t);
+  const markup = drawDigest(r, FULL);
+  wholesome("digest", markup);
+  assert.deepEqual(says(markup, "h3"), ["Jobs that wait", "For you", "What failed", "Runs", "Timers that are due", "Usage"]);
+  assert.match(markup, /<p>The last 24 hours, at 2026-12-13 10:00Z\.<\/p>/);
+  // The jobs that wait: a role a line, those with the most waiting first.
+  const tables = elements(markup, "table").map((one) => rows(one.inner));
+  assert.deepEqual(tables[0], [
+    ["Role", "Queued", "With a worker", "Parked"],
+    ["writer", "2", "1", "0"],
+    ["editor", "1", "0", "0"],
+    ["reviewer", "0", "0", "1"],
+  ]);
+  // What waits and what failed: the way to each in its drawer, when, and the error; a text a model wrote comes out escaped.
+  const controls = buttons(markup);
+  assert.deepEqual(
+    Object.entries(controls).map(([label, attrs]) => [label, attrs["data-drawer"], attrs["data-post"]]),
+    [
+      ["j-1", "/api/drawer/job/j-1", undefined],
+      ["r-1", "/api/drawer/run/r-1", undefined],
+      ["j-5", "/api/drawer/job/j-5", undefined],
+      ["r-2", "/api/drawer/run/r-2", undefined],
+      ["routine", "/api/drawer/timer/routine", undefined],
+    ],
+  );
+  assert.match(markup, /Approve &lt;b&gt;the budget&lt;\/b&gt; <span class="small muted">since 2026-12-13 09:00Z<\/span>/);
+  assert.match(markup, /Write the draft \(writer\), 3 attempt\(s\) <span class="small muted">2026-12-13 09:45Z<\/span><br \/><span class="small bad">after 3 attempts: &lt;i&gt;no source&lt;\/i&gt;<\/span>/);
+  assert.match(markup, /brief, rejected <span class="small muted">2026-12-13 08:00Z<\/span><br \/><span class="small bad">rejected by the operator<\/span>/);
+  assert.equal(text(markup).includes("more"), false, "a list that holds them all says nothing of more");
+  assert.equal(markup.includes("<b>the budget</b>"), false, "a title is a text, and never markup");
+  assert.equal(text(markup).includes("Approve <b>the budget</b>"), true, "and it is read as it was written");
+  // The runs, every status; the timer that is due.
+  assert.match(
+    markup,
+    /<p><span class="pill queued">queued<\/span> 0 · <span class="pill running">running<\/span> 1 · <span class="pill waiting">waiting<\/span> 1 · <span class="pill done">done<\/span> 4 · <span class="pill failed">failed<\/span> 1 · <span class="pill rejected">rejected<\/span> 0 · <span class="pill cancelled">cancelled<\/span> 2<\/p>/,
+  );
+  assert.match(markup, /The routine <span class="small muted">was due at 2026-12-13 08:00Z<\/span>/);
+  assert.match(markup, /A server that runs fires them at its next look\./);
+  // The usage: measured and reported apart, and a count nobody gave as a dash.
+  assert.match(
+    markup,
+    /<strong>Measured\.<\/strong> 3 attempt\(s\): running 0, done 2, failed 1, lease-expired 0, cancelled 0\. 3000 prompt characters read, once for each attempt; 2 min 5 s of work with a worker\./,
+  );
+  assert.deepEqual(tables[1], [
+    ["Role", "Attempts", "Prompt characters", "Wall time"],
+    ["writer", "2", "2000", "2 min 5 s"],
+    ["editor", "1", "1000", "0 ms"],
+  ]);
+  assert.match(
+    markup,
+    /<strong>Reported by the workers\.<\/strong> 1 attempt\(s\) reported a usage: 12000 input tokens; of which cached 9000; 800 output tokens; cost \$0\.04\. A number a worker gave, and not one the kernel measured\./,
+  );
+  assert.deepEqual(tables[2], [
+    ["Role", "Attempts reporting", "Input tokens", "Of which cached", "Output tokens", "Cost (USD)"],
+    ["writer", "1", "12000", "9000", "800", "0.04"],
+  ]);
+  // The card asks for nothing: it opens drawers, and writes nothing.
+  assert.deepEqual(asks(markup), { post: [], drawer: ["/api/drawer/job/j-1", "/api/drawer/run/r-1", "/api/drawer/job/j-5", "/api/drawer/run/r-2", "/api/drawer/timer/routine"] });
+});
+
+test("the Digest card on a day when nothing happened says so in each part; and it says when its slice is not one", async (t) => {
+  const r = await rig(t);
+  const empty = drawDigest(r, { ...FULL, jobs: { queued: {}, leased: {}, parked: {} }, forYou: { todos: [], runs: [], todosInAll: 0, runsInAll: 0 }, failed: { jobs: [], runs: [], jobsInAll: 0, runsInAll: 0 }, timers: [], timersInAll: 0, usage: { ...FULL.usage, measured: { attempts: 0, promptChars: 0, wallMs: 0, byRole: [] }, reported: { attempts: 0, inputTokens: 0, outputTokens: 0, cachedTokens: null, reasoningTokens: null, costUsd: null, byRole: [] } } });
+  wholesome("digest", empty);
+  for (const said of ["No job waits: none is queued, with a worker or parked.", "Nothing waits for you.", "Nothing failed in the last 24 hours.", "No timer is due.", "No role made an attempt that ended.", "No role reported a usage."]) {
+    assert.ok(text(empty).includes(said), `the card says: ${said}`);
+  }
+  assert.match(empty, /<strong>Measured\.<\/strong> 0 attempt\(s\): running 0, done 2/);
+  assert.match(empty, /<strong>Reported by the workers\.<\/strong> No attempt reported a usage\./);
+  assert.deepEqual(elements(empty, "table"), [], "a table of no row is no table");
+  assert.deepEqual(buttons(empty), {});
+  // One of another shape under the key of the digest: a part lacking, a list that is no list, an item without a field the card draws, a count that is no number.
+  const other = [
+    { at: "2026-12-13T10:00:00.000Z", since: "2026-12-12T10:00:00.000Z", hours: 24, jobs: {}, timers: [], usage: {} },
+    { ...FULL, forYou: undefined },
+    { ...FULL, forYou: { ...FULL.forYou, todos: {} } },
+    { ...FULL, forYou: { ...FULL.forYou, todos: [{ id: "j-1" }] } },
+    { ...FULL, failed: { ...FULL.failed, runs: [{ id: "r-2", pipeline: "brief", status: "rejected", at: "2026-12-13T08:00:00.000Z" }] } },
+    { ...FULL, timersInAll: "30" },
+    { ...FULL, jobs: { ...FULL.jobs, queued: [] } },
+    { ...FULL, runs: { queued: "none" } },
+    { ...FULL, usage: { ...FULL.usage, measured: { ...FULL.usage.measured, byRole: [{}] } } },
+    { ...FULL, usage: { ...FULL.usage, reported: { ...FULL.usage.reported, byRole: [{ role: "writer", attempts: 1 }] } } },
+  ];
+  for (const slice of [{}, { digest: "a text" }, { digest: { hello: 1 } }, ...other.map((one) => ({ digest: one }))]) {
+    const drawn = drawDigest(r, slice);
+    wholesome("digest", drawn);
+    assert.match(drawn, /The slice "digest" is not registered, so nothing is said here\./);
+  }
+  // A list that holds its most says how many more there are; a failure without an error says none of it, and one without a role says no role.
+  const more = drawDigest(r, {
+    ...FULL,
+    failed: {
+      jobs: Array.from({ length: 20 }, (_, at) => ({ id: `j-${at + 10}`, title: "A tick", role: "writer", attempts: 1, at: "2026-12-13T09:00:00.000Z", error: "" })),
+      runs: [],
+      jobsInAll: 45,
+      runsInAll: 0,
+    },
+  });
+  assert.match(more, /Jobs that failed, the newest first \(45\):<\/p>[\s\S]*and 25 more<\/p>/);
+  assert.doesNotMatch(more, /in all/, "what failed says its count in all in the head of its list, and no other way");
+  // What waits and what is due: how many there are in all in the head of the list, and how many more there are, and where they are read.
+  const fuller = drawDigest(r, { ...FULL, forYou: { ...FULL.forYou, todosInAll: 14, runsInAll: 13 }, timersInAll: 30 });
+  wholesome("digest", fuller);
+  assert.match(fuller, /To-dos, the oldest first \(14 in all\):<\/p>/);
+  assert.match(fuller, /and 13 more, on the board<\/p>/);
+  assert.match(fuller, /Runs at a gate, the one that has waited the longest first \(13 in all\):<\/p>/);
+  assert.match(fuller, /and 12 more, on the Runs card<\/p>/);
+  assert.match(fuller, /and 29 more, on the Timers card<\/p>/);
+  assert.match(fuller, /A server that runs fires them at its next look\./);
+  // Twenty of the jobs that failed, and the to-do, the run and the timer the card had already.
+  assert.equal(Object.keys(buttons(more)).length, 23);
+  const bare = drawDigest(r, { ...FULL, failed: { jobs: [{ id: "j-7", title: "A tick", role: null, attempts: 1, at: "2026-12-13T09:00:00.000Z", error: "" }], runs: [], jobsInAll: 1, runsInAll: 0 } });
+  assert.match(bare, /A tick, 1 attempt\(s\) <span class="small muted">2026-12-13 09:00Z<\/span><\/li>/);
+});
+
+test("the slice of the Digest card is the digest of the same company, as the command `digest` prints it; the card on a server draws it", async (t) => {
+  const r = await rig(t);
+  const job = r.queue.enqueue({ id: nextId(r.ctx, "job"), kind: "task", role: "writer", title: "Writes a file", prompt: "Write the file.", task: ["Write the file."], writes: [{ path: "company/a.md", shape: "Whatever is asked" }], origin: "operator" });
+  r.queue.lease(job.id, "ann");
+  assert.deepEqual(r.document().slices.digest, digestOf(r.ctx));
+  assert.deepEqual([r.document().slices.digest as Digest].map((one) => [one.hours, one.jobs.leased]), [[DIGEST_HOURS, { writer: 1 }]]);
+  const rendered = r.render().digest as string;
+  wholesome("digest", rendered);
+  assert.match(rendered, /<p>The last 24 hours, at \d{4}-\d{2}-\d{2} \d{2}:\d{2}Z\.<\/p>/);
+  assert.match(rendered, /<tr><td>writer<\/td><td>0<\/td><td>1<\/td><td>0<\/td><\/tr>/);
 });

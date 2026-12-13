@@ -14,7 +14,7 @@ import { rig } from "./helpers/rig.ts";
 import { COMPANY, DESK_PATH, ROLE_IDS, TRANSPORT, TRANSPORTS } from "./helpers/company.ts";
 
 /** The ids of the kernel's modules, in the order of the page (§7.15). */
-const KERNEL = ["health", "board", "runs", "queue", "roles", "timers", "usage", "events", "settings"];
+const KERNEL = ["health", "digest", "board", "runs", "queue", "roles", "timers", "usage", "events", "settings"];
 
 /** A company whose modules are those named, on a rig of its own. */
 function company(t: Parameters<typeof rig>[0], modules: string[], files: Record<string, string> = {}): ReturnType<typeof rig> {
@@ -65,7 +65,7 @@ test("2. a company module in the company folder that registers a validator: the 
   assert.deepEqual(app.settingsSections().map((one) => one.id), ["transport", "queue", "worker", "desk"], "the module's section stands after the kernel's three");
   assert.equal(readSettings(app.ctx.ledger, app.settingsSections()).desk.depth, 3);
   assert.deepEqual(app.modules.healthChecks.map((one) => one.code), ["desk.quiet"]);
-  assert.deepEqual([...app.modules.slices].map((one) => one.id), ["usage", "desk"]);
+  assert.deepEqual([...app.modules.slices].map((one) => one.id), ["digest", "usage", "desk"]);
   assert.deepEqual(recentEvents(app.ctx.ledger, 20), [], "a module's registration writes an event of none");
 
   // The report of a task of the writer, without what the validator asks for: refused, and the refusal names the file and what to add.
