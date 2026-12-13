@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import type { StateDocument } from "../../../src/index.ts";
 
-/** The ids of the cards of the kernel's nine modules, in the order they render (section 7.12). */
-export const KERNEL_CARDS: readonly string[] = ["health", "board", "runs", "queue", "roles", "timers", "usage", "events", "settings"];
+/** The ids of the cards of the kernel's ten modules, in the order they render (section 7.12). */
+export const KERNEL_CARDS: readonly string[] = ["health", "digest", "board", "runs", "queue", "roles", "timers", "usage", "events", "settings"];
 
 /** The HTML of one card of the state document, as the page shows it. */
 export function cardOf(state: StateDocument, id: string): string {

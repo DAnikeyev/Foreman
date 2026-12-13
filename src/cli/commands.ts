@@ -97,6 +97,11 @@ const ENTRIES: CommandDef[] = [
     flags: ["--days {n}", "--role {r}", "--worker {w}", "--job {id}"],
     about: "Sums the attempts of the last days by role, by worker and by day; of one job alone with --job.",
   }),
+  entry({
+    name: "digest",
+    flags: ["--hours {n}"],
+    about: "One line for a person or for a director: the jobs that wait, by role; what waits for the operator; what failed in the hours named, each with its last error; the runs by status; the timers that are due; and the usage of those hours.",
+  }),
   entry({ name: "events", flags: ["--before {id}", "--limit {n}"], about: "Lists the newest events, or those older than --before." }),
 ];
 

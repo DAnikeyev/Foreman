@@ -2,4 +2,4 @@
 // Nothing is declared here: every name comes from one of the area's files.
 export type * from "./types.ts";
 
-export { usageRows, usageSummary } from "./usage.ts";
+export { MOST_HOURS, usageRows, usageSummary } from "./usage.ts";

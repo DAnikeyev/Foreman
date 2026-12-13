@@ -3,4 +3,5 @@
 export type * from "./types.ts";
 
 export { COMMANDS } from "./commands.ts";
+export { DIGEST_HOURS, digestOf, MOST_DIGEST, MOST_WAITING } from "./digest.ts";
 export { runCli } from "./run.ts";

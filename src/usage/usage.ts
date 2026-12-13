@@ -17,6 +17,9 @@ const LISTED = 500;
 /** A summary sums this many days back unless `days` is given. */
 const DEFAULT_DAYS = 7;
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+/** The most hours a window can be: a year of days of 24 hours. Past it a window is given in days. The command line holds `--hours` to it (§7.11). */
+export const MOST_HOURS = 24 * 366;
 /** How many groups each breakdown of a summary holds at the most; the least used are left out. */
 const MOST_GROUPS = 50;
 /** The furthest back a window can start: the clock writes no moment that is more days from now. */
@@ -88,16 +91,23 @@ function limitOf(value: unknown): number | undefined {
 }
 
 /**
- * Where the window of a summary starts. `days` counts back from now, in days of 24 hours: the window
- * is a span of time and not days of the calendar, so it means the same in every zone. `since` is the
- * same moment said another way: both are given, the later one keeps, as the narrower.
+ * Where the window of a summary starts. `days` counts back from `at`, in days of 24 hours — from now
+ * where no `at` is given: the window is a span of time and not days of the calendar, so it means the
+ * same in every zone. `since` is the same moment said another way: both are given, the later one
+ * keeps, as the narrower.
  */
-function windowOf(ctx: Ctx, days: unknown, since: string | undefined): string {
-  const back = leftOut(days) ? DEFAULT_DAYS : days;
+function windowOf(ctx: Ctx, days: unknown, hours: unknown, since: string | undefined, at?: string): string {
+  // A window in hours is not also a window of the seven days: the days are none unless they are given.
+  const back = leftOut(days) ? (leftOut(hours) ? DEFAULT_DAYS : 0) : days;
   if (typeof back !== "number" || !Number.isInteger(back) || back < 0 || back > MOST_DAYS) {
     throw new Refusal(400, `days must be a whole number from 0 to ${MOST_DAYS} (got ${shown(days)}): give how many days back the usage is summed`);
   }
-  const start = iso(ctx.clock() - back * DAY_MS);
+  const part = leftOut(hours) ? 0 : hours;
+  if (typeof part !== "number" || !Number.isInteger(part) || part < 0 || part > MOST_HOURS) {
+    throw new Refusal(400, `hours must be a whole number from 0 to ${MOST_HOURS} (got ${shown(hours)}): give how many hours back the usage is summed`);
+  }
+  // The clock is read once. Who sums for a moment already read — a digest, made at its `at` — gives it, and what is summed is of one window with the rest.
+  const start = iso((at === undefined ? ctx.clock() : Date.parse(at)) - back * DAY_MS - part * HOUR_MS);
   return since === undefined || since < start ? start : since;
 }
 
@@ -277,13 +287,13 @@ function localDay(ms: number): string {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 }
 
-/** Their sums; `days` is 7 unless given. Throws Refusal (400) for a `since` that is not a moment as the ledger keeps it, and for a `days` that is not a whole number from 0 to 100000000. */
-export function usageSummary(ctx: Ctx, filter?: UsageFilter & { days?: number }): UsageSummary {
+/** Their sums; `days` is 7 unless given, and none of them when `hours` is given; `hours` is added to the days; `at` is the moment the window is measured from, as the ledger keeps it, and now where it is not given. Throws Refusal (400) for a `since` that is not a moment as the ledger keeps it, for a `days` that is not a whole number from 0 to 100000000, and for an `hours` that is not a whole number from 0 to 8784. */
+export function usageSummary(ctx: Ctx, filter?: UsageFilter & { days?: number; hours?: number; at?: string }): UsageSummary {
   const given = filter ?? {};
   const since = momentOf(given.since);
   // A sum is never cut by a limit nobody gave: one that stopped at a number of rows would be short
   // of the truth without saying so. A limit that is given narrows the rows, as it narrows a list.
-  const rows = readRows(ctx, narrowOf(given, windowOf(ctx, given.days, since)), limitOf(given.limit));
+  const rows = readRows(ctx, narrowOf(given, windowOf(ctx, given.days, given.hours, since, given.at)), limitOf(given.limit));
   const total = zeroSum();
   for (const row of rows) add(total, row);
   roundReports(total.reported);

@@ -157,6 +157,14 @@ What else is yours: `foreman task add {role} "{text}"` queues a task; `job cance
 
 Health is one reading of the ledger and of what runs, shown on the **Health** card and by two commands. `foreman doctor` reads the ledger, the config files and the port, and prints one line of findings, each with its code, its message and its fix: a problem makes `doctor` exit 1, a warning does not. `foreman status` says whether the console runs, what waits in the jobs and the runs, and what health says. The codes say what is wrong in one word — `worker.absent` when a job has waited for a worker too long, `run.ownerless` when a run's process is gone, `server.absent`, `transport.unknown`, `config.invalid` — and every fix is a command to run or a file to change (§6.20). A server on the port is this company's only by the root its answer names: an absolute path that is this folder as the disk spells it — by a link to it too. Anything else on the port is `server.foreign`, and `foreman start` leaves it alone.
 
+**The company at a glance.** `foreman digest` prints one line for a person or for a director — a role that reads by a command, in its prompt — and the **Digest** card, second on the page, shows the same reading for the last day. For the last 24 hours, or for `--hours {n}`, from 1 to 8784: the jobs that wait, by role; the to-dos that are open and the runs that wait for you; what failed, each with its last error; the runs by status; the timers that are due; and the usage — what was measured and what your workers reported, apart. A list holds ten of what waits for you and twenty of the rest, and says how many there are in all; where the rest are read, the card says. 
+
+```sh
+foreman digest --hours 6
+```
+
+A list in it holds the oldest that wait or the newest that failed, and says how many there are in all. The Usage card has the usage by worker and by model; `foreman job show`, `run show` and the page have each item whole.
+
 While the console runs, a sweep every 30 seconds ends the leases that ran out and, when the oldest ready job has waited for a worker for `worker.idleMinutes` (30), opens one to-do asking for one — once for that job, not every look.
 
 ## Usage and the event log
@@ -257,6 +265,7 @@ Every command prints exactly one line of JSON, ending with `ok`; anything that g
 |---|---|
 | A worker's turn | `tick next --as {name} [--count {n}]`, `tick done {id} --ok {file}` or `--fail "{reason}"`, `worker --as {name}`, `worker stop --as {name}`, `automation print` |
 | The console | `serve --port {n}`, `start --quiet`, `stop`, `status`, `doctor` |
+| The company at a glance | `digest [--hours {n}]` |
 | A company from nothing | `init` |
 | The board | `job list`, `job show {id}`, `job cancel {id}`, `job park {id}`, `job retry {id}`, `job done {id} --note "{text}"`, `task add {role} "{text}"`, `todo add "{title}"`, `role list`, `role show {id}` |
 | Timers | `timer list`, `timer show {id}`, `timer set {id} '{spec}'`, `timer on {id}`, `timer off {id}`, `timer fire {id}` |

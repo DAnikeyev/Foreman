@@ -20,6 +20,7 @@ import type { WorkerSteps } from "../transports/index.ts";
 import { noMore, read, ROOT, ROOT_USAGE } from "./args.ts";
 import type { Arguments } from "./args.ts";
 import { boardCommands } from "./board.ts";
+import { digestCommands } from "./digest.ts";
 import { help, lookup, unknownCommand, version } from "./commands.ts";
 import { init } from "./init.ts";
 import { codeOf, errorLine, messageOf, printed, processIo } from "./output.ts";
@@ -132,6 +133,7 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
   ...workerCommands,
   ...serveCommands,
   ...boardCommands,
+  ...digestCommands,
   ...timerCommands,
   ...runCommands,
   ...settingsCommands,

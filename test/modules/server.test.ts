@@ -22,9 +22,10 @@ import { asks } from "./helpers/page.ts";
 import { rig } from "./helpers/rig.ts";
 import type { Rig } from "./helpers/rig.ts";
 
-/** The nine kernel modules in the order of the page, with the order of their cards (§7.12). */
+/** The ten kernel modules in the order of the page, with the order of their cards (§7.12). */
 const CARDS: readonly [id: string, order: number][] = [
   ["health", 10],
+  ["digest", 15],
   ["board", 20],
   ["runs", 30],
   ["queue", 40],
@@ -60,14 +61,14 @@ async function drawer(r: Rig, kind: string, id: string): Promise<Drawer> {
   return json(answer) as Drawer;
 }
 
-test("23. with the real server on an ephemeral port and a temporary company: GET /api/state has the nine cards of the kernel modules, and the drawer of a job, a run, a role, a timer and an event answers with the title and the html of the card", async (t) => {
+test("23. with the real server on an ephemeral port and a temporary company: GET /api/state has the ten cards of the kernel modules, and the drawer of a job, a run, a role, a timer and an event answers with the title and the html of the card", async (t) => {
   const { r, made } = await full(t);
   // The server listens on a port the system gave: in the company file it is 0, and nobody is asked for one.
   assert.equal(r.world.ctx.company.server.port, 0);
   assert.ok(Number.isInteger(r.handle.port) && r.handle.port > 0);
   assert.equal(r.handle.url, `http://127.0.0.1:${r.handle.port}`);
 
-  // The state: the kernel's keys, the one slice, and the nine cards in the order of the page, each with its title and its HTML.
+  // The state: the kernel's keys, the two slices, and the ten cards in the order of the page, each with its title and its HTML.
   const state = await page(r);
   for (const key of KERNEL_STATE_KEYS) assert.ok(key in state, key);
   assert.deepEqual(
@@ -75,6 +76,7 @@ test("23. with the real server on an ephemeral port and a temporary company: GET
     CARDS,
   );
   assert.equal(typeof (state.usage as { attempts: number }).attempts, "number");
+  assert.equal(typeof (state.digest as { hours: number }).hours, "number");
   for (const card of state.cards) {
     assert.ok(card.title.trim() !== "", card.id);
     assert.equal(typeof card.html, "string", card.id);

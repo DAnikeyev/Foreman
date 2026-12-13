@@ -183,6 +183,65 @@ test("days: 1 sums one day back from now: what ended within it, and not what end
   assert.deepEqual(counts(seven), fold(usageRows(r.world.ctx, { since: iso(now - 7 * DAY) })));
 });
 
+test("hours: 2 sums two hours back from now and no day beside them: what ended within them; with days too the window is both; and a `since` narrows it", async (t) => {
+  const r = rig(t);
+  const now = r.t0 + 3 * DAY;
+  const endedAt = { before: now - 2 * HOUR - MINUTE, edge: now - 2 * HOUR, inside: now - HOUR, late: now - MINUTE };
+  // Each job is taken five minutes before it ends.
+  const takenAt = { before: endedAt.before - 5 * MINUTE, edge: endedAt.edge - 5 * MINUTE, inside: endedAt.inside - 5 * MINUTE, late: endedAt.late - 5 * MINUTE };
+  r.at(takenAt.before);
+  const jobs = { before: r.task(), edge: r.task(), inside: r.task(), late: r.task() };
+  for (const key of ["before", "edge", "inside", "late"] as const) {
+    r.at(takenAt[key]);
+    r.take(jobs[key]);
+    r.at(endedAt[key]);
+    await r.done(jobs[key]);
+  }
+
+  r.at(now);
+  const two = usageSummary(r.world.ctx, { hours: 2 });
+  const rows = usageRows(r.world.ctx, { since: iso(now - 2 * HOUR) });
+  // The moment the window starts is in it: the attempt that ended exactly two hours ago is summed.
+  assert.deepEqual(
+    rows.map((row) => row.jobId),
+    [jobs.late.id, jobs.inside.id, jobs.edge.id],
+  );
+  assert.deepEqual(counts(two), fold(rows));
+  assert.equal(two.attempts, 3, "with hours given, the seven days are none: all four ended within a day, and two hours hold three");
+  // An hour and a day: the window is twenty-five hours.
+  const both = usageSummary(r.world.ctx, { days: 1, hours: 1 });
+  assert.deepEqual(counts(both), fold(usageRows(r.world.ctx, { since: iso(now - DAY - HOUR) })));
+  assert.equal(both.attempts, 4);
+  // A `since` narrows a window and never widens it.
+  assert.deepEqual(counts(usageSummary(r.world.ctx, { hours: 2, since: iso(now - 30 * MINUTE) })), fold(usageRows(r.world.ctx, { since: iso(now - 30 * MINUTE) })));
+  // What is not a whole number of hours, or more than a year of them, is refused with the range to give.
+  assert.throws(() => usageSummary(r.world.ctx, { hours: 1.5 }), /^Refusal: hours must be a whole number from 0 to 8784 \(got 1\.5\): give how many hours back the usage is summed$/);
+  assert.throws(() => usageSummary(r.world.ctx, { hours: 8785 }), /^Refusal: hours must be a whole number from 0 to 8784 \(got 8785\)/);
+  assert.throws(() => usageSummary(r.world.ctx, { hours: -1 }), /^Refusal: hours must be a whole number from 0 to 8784 \(got -1\)/);
+});
+
+test("`at`: the window is measured from a moment given and not from the clock, which is not read", async (t) => {
+  const r = rig(t);
+  const now = r.t0 + 3 * DAY;
+  // Each job is taken five minutes before it ends: three hours before `now`, two, and one.
+  const jobs = [r.task(), r.task(), r.task()];
+  for (const [at, job] of jobs.entries()) {
+    const endedAt = now - (at + 1) * HOUR;
+    r.at(endedAt - 5 * MINUTE);
+    r.take(job);
+    r.at(endedAt);
+    await r.done(job);
+  }
+  // The clock stands an hour past `now` and is not looked at: the window is the two hours before `now`, which hold two of the three.
+  r.at(now + HOUR);
+  const standing = { ...r.world.ctx, clock: (): number => assert.fail("the clock is not read while a moment is given") };
+  const two = usageSummary(standing, { hours: 2, at: iso(now) });
+  assert.deepEqual(counts(two), fold(usageRows(r.world.ctx, { since: iso(now - 2 * HOUR) })));
+  assert.equal(two.attempts, 2);
+  // Without `at` the window is the two hours before the clock: the attempt that ended an hour before `now` alone is in it.
+  assert.equal(usageSummary(r.world.ctx, { hours: 2 }).attempts, 1);
+});
+
 test("a job without a role, as a ledger written by hand may hold, is under its worker and in no group by role", (t) => {
   const r = rig(t);
   r.seed({ id: "j-bare", role: null, promptChars: 12 }, [{ worker: "ann", startedAt: r.t0, endedAt: r.t0 + MINUTE }]);

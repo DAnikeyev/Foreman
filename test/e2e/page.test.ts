@@ -36,7 +36,7 @@ interface Report {
 /** The reports of a state document: the slice of the example, which is a key of its own beside the keys of the kernel. */
 const reportsOf = (state: StateDocument): Report[] => (state as unknown as { reports: Report[] }).reports;
 
-test("7. the page: GET / is 200; GET /api/state has the cards of the nine kernel modules and of the example; GET /media/researcher/{report} gives the report's text", async (t) => {
+test("7. the page: GET / is 200; GET /api/state has the cards of the ten kernel modules and of the example; GET /media/researcher/{report} gives the report's text", async (t) => {
   const r = rig(t);
   const app = await r.open();
   const served = await r.serve({ app });
@@ -62,7 +62,7 @@ test("7. the page: GET / is 200; GET /api/state has the cards of the nine kernel
     0,
   ]);
 
-  // The state document with no job yet: the nine cards of the kernel and the card of the example, in that order. The card says that nothing was written.
+  // The state document with no job yet: the ten cards of the kernel and the card of the example, in that order. The card says that nothing was written.
   let state = body<StateDocument>(await served.get("/api/state"));
   assert.deepEqual(state.cards.map((card) => card.id), [...KERNEL_CARDS, "reports"]);
   assert.equal(cardOf(state, "reports").includes("No job of a role has ended yet."), true, "the card of the example says that nothing was written yet");
